@@ -285,7 +285,9 @@ struct PoolDevice {
       this->ports.push_back(std::make_unique<AddressingPort>(&this->addressing, 0x0F00 + i, false));
       XxteaEncryption *layer = nullptr;
       if (encrypted) {
-        this->layers.push_back(std::make_unique<XxteaEncryption>(this->ports.back().get(), false));
+        this->buffers.push_back(std::vector<uint32_t>(XxteaEncryption::buffer_words(64)));
+        this->layers.push_back(
+            std::make_unique<XxteaEncryption>(this->ports.back().get(), false, this->buffers.back().data()));
         layer = this->layers.back().get();
       }
       this->pool.add_slot(this->ports.back().get(), layer);
@@ -311,6 +313,7 @@ struct PoolDevice {
   BasicAddressing addressing;
   Port broadcast;
   std::vector<std::unique_ptr<AddressingPort>> ports;
+  std::vector<std::vector<uint32_t>> buffers;
   std::vector<std::unique_ptr<XxteaEncryption>> layers;
   PeerPool pool;
   std::vector<Received> received;
@@ -379,7 +382,9 @@ TEST(PeerPoolTest, ReleaseAndReuse) {
 // A device whose one port is encrypted with a key of the given byte
 struct EncryptedDevice {
   EncryptedDevice(uint16_t address, uint8_t key_byte)
-      : addressing(&this->link, address), port(&this->addressing, 1, true), encryption(&this->port, false) {
+      : addressing(&this->link, address),
+        port(&this->addressing, 1, true),
+        encryption(&this->port, false, this->buffers) {
     this->link.set_name("bus");
     uint8_t key[32];
     std::fill(std::begin(key), std::end(key), key_byte);
@@ -392,6 +397,7 @@ struct EncryptedDevice {
   MockLink link;
   BasicAddressing addressing;
   AddressingPort port;
+  uint32_t buffers[XxteaEncryption::buffer_words(64)];
   XxteaEncryption encryption;
 };
 

@@ -323,7 +323,8 @@ TEST_F(XxteaEncryptionTest, WithoutKeyNothingSentOrAccepted) {
   Peer a(0x12345678, 64, false);
   MockLink link;
   link.set_name("no_key");
-  XxteaEncryption no_key(&link, false);
+  uint32_t buffers[XxteaEncryption::buffer_words(64)];
+  XxteaEncryption no_key(&link, false, buffers);
   std::vector<Packet> received;
   no_key.add_packet_interface_listener(
       [&](const PacketBuffer &data, const PacketMetaData &) { received.push_back(to_vector(data)); });
