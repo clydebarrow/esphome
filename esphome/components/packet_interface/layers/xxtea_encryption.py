@@ -64,7 +64,8 @@ XXTEA_SCHEMA = cv.All(
             cv.GenerateID(): cv.declare_id(XxteaEncryption),
             cv.Optional(CONF_KEY): cv.All(cv.sensitive(cv.string), cv.Length(min=1)),
             cv.Optional(CONF_KEY_HEX): cv.All(cv.sensitive(cv.string), _key_hex),
-            # The application calls set_key(), as a tug does with the key in its provisioning file
+            # The application calls set_key(), as a tug does with the key in its provisioning file, or a receiver for
+            # each peer it learns of
             cv.Optional(CONF_KEY_AT_RUNTIME, default=False): cv.boolean,
             cv.Optional(CONF_ROLLING_CODE_ENABLE, default=False): cv.boolean,
         }

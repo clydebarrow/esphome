@@ -23,6 +23,9 @@ namespace esphome::packet_interface {
  * With the rolling code, a packet is dropped as a replay unless it echoes this device's current boot number, and its
  * boot number and counter are higher than those of the last packet accepted from the peer. A boot number is never
  * reused, so the echo acts as a fresh challenge after every restart.
+ *
+ * The key can instead be set at run time, as when a receiver learns its peers' keys from a server. Until it is, the
+ * layer sends and accepts nothing.
  */
 class XxteaEncryption : public PacketInterface {
  public:
@@ -79,6 +82,8 @@ class XxteaEncryption : public PacketInterface {
   bool no_key_warned_{false};
   uint32_t echo_boot_{0};  // highest boot number heard from the peer
   bool peer_seen_{false};
+  bool has_key_{false};
+  bool no_key_warned_{false};
   bool old_boot_warned_{false};
   const bool rolling_code_;
 };
