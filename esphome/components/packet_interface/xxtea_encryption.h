@@ -82,8 +82,6 @@ class XxteaEncryption : public PacketInterface {
   bool no_key_warned_{false};
   uint32_t echo_boot_{0};  // highest boot number heard from the peer
   bool peer_seen_{false};
-  bool has_key_{false};
-  bool no_key_warned_{false};
   bool old_boot_warned_{false};
   const bool rolling_code_;
 };
