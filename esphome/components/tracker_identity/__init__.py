@@ -16,6 +16,8 @@ The port answers these lines, the first two as the CubeCell tracker's does:
   ``SET ERR <reason>``. On nRF52, always ``SET ERR``.
 - ``FLARM <ICAO address, 6 hex digits> [<registration>]``: a FLARM-only identity, answered as SET is. Refused with a
   club identity, which only SET changes.
+- ``CLEAR``: removes either identity, answered as SET is, so the tracker is as one never set up. On nRF52, always
+  ``CLEAR ERR``: the page writes an erased identity page into the UF2 instead.
 """
 
 import esphome.codegen as cg

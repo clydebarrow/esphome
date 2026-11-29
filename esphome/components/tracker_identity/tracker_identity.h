@@ -26,7 +26,7 @@ namespace esphome::tracker_identity {
 /**
  * The tracker's identity, kept apart from the firmware, so one build serves every tracker of a board type and an
  * update leaves the identity alone: in preferences, written with SET or FLARM, on ESP32; in its own flash page, written
- * by the set-up UF2, on nRF52. Answers ID, SET and FLARM on the logger's serial port.
+ * by the set-up UF2, on nRF52. Answers ID, SET, FLARM and CLEAR on the logger's serial port.
  *
  * A club identity gives the LoRa address and key. A FLARM-only identity gives only the address sent on FLARM, so the
  * tracker sends nothing on LoRa, as without an identity.
@@ -79,6 +79,7 @@ class TrackerIdentity : public Component {
   void handle_line_(const std::string &line);
   void handle_set_(const std::string &args);
   void handle_flarm_(const std::string &args);
+  void handle_clear_();
   void answer_(const std::string &text);
   int read_(uint8_t *buffer, size_t size);
 

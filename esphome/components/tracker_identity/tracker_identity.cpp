@@ -162,6 +162,8 @@ void TrackerIdentity::handle_line_(const std::string &line) {
     this->handle_set_(line.substr(4));
   } else if (line.starts_with("FLARM ")) {
     this->handle_flarm_(line.substr(6));
+  } else if (line == "CLEAR") {
+    this->handle_clear_();
   }
 }
 
@@ -211,6 +213,23 @@ void TrackerIdentity::handle_flarm_(const std::string &args) {
   ESP_LOGI(TAG, "FLARM-only identity set: %06" PRIX32 " %s; restarting to use it", identity.flarm_address,
            identity.registration);
   this->answer_("FLARM OK\r\n");
+  this->set_timeout(500, []() { App.safe_reboot(); });
+#endif
+}
+
+// Removes both kinds of identity, so the tracker is as one never set up
+void TrackerIdentity::handle_clear_() {
+#ifdef USE_ZEPHYR
+  this->answer_("CLEAR ERR cleared from the tracker page, which writes an erased identity into the firmware file\r\n");
+#else
+  Stored stored{};
+  FlarmStored flarm{};
+  if (!this->pref_.save(&stored) || !this->flarm_pref_.save(&flarm) || !global_preferences->sync()) {
+    this->answer_("CLEAR ERR the identity could not be cleared\r\n");
+    return;
+  }
+  ESP_LOGI(TAG, "Identity cleared; restarting");
+  this->answer_("CLEAR OK\r\n");
   this->set_timeout(500, []() { App.safe_reboot(); });
 #endif
 }
