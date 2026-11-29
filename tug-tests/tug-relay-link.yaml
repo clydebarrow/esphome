@@ -98,6 +98,11 @@ esphome:
             id(positions)->top()->add_packet_interface_listener(on_relay_fix);
 
 # What the relay's GNSS has sent, logged every 30 s
+# The tug may also have a FLARM fitted, which the relay hears alongside it
+skyecho:
+  id: skyecho_hub
+  filter_own_flarm: true
+
 globals:
   - id: relay_packets
     type: uint32_t

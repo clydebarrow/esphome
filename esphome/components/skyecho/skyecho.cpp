@@ -471,13 +471,15 @@ void SkyEcho::add_flarm_target(const FlarmTarget &target) {
   float geo_altitude = 0;
   const bool has_geo = this->traffic_geo_altitude_(&geo_altitude);
   gdl90PositionReport_t report = flarm_report(target, ownship.report, has_geo, geo_altitude);
-  uint32_t own;
-  const bool known = this->own_flarm_.get_own_address(&own);
-  if (this->own_flarm_.is_own(ownship.report, report, millis())) {
-    if (!known && this->own_flarm_.get_own_address(&own)) {
-      ESP_LOGI(TAG, "FLARM %06" PRIX32 " is this aircraft's own; it is ignored from now on", own);
+  if (this->filter_own_flarm_) {
+    uint32_t own;
+    const bool known = this->own_flarm_.get_own_address(&own);
+    if (this->own_flarm_.is_own(ownship.report, report, millis())) {
+      if (!known && this->own_flarm_.get_own_address(&own)) {
+        ESP_LOGI(TAG, "FLARM %06" PRIX32 " is this aircraft's own; it is ignored from now on", own);
+      }
+      return;
     }
-    return;
   }
   this->flarm_targets_++;
   // The same aircraft as one the SkyEcho reports, by its address, keeps that entry's type and callsign, so that it

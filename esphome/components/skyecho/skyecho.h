@@ -88,6 +88,8 @@ class SkyEcho : public PollingComponent {
   void set_alarm_time(float seconds) { this->threat_settings_.alarm_time = seconds; }
   void set_max_distance(float meters) { this->threat_settings_.max_distance = meters; }
   void set_max_altitude_difference(float meters) { this->threat_settings_.max_altitude_difference = meters; }
+  /// Drop the FLARM target that stays alongside this aircraft, as its own FLARM.
+  void set_filter_own_flarm(bool filter) { this->filter_own_flarm_ = filter; }
   const ThreatSettings &get_threat_settings() const { return this->threat_settings_; }
   /// For a tug, while flying: a glider behind it raises no alert, and one that stays is taken as the glider on tow.
   TowWatch &tow_watch() { return this->tow_watch_; }
@@ -151,7 +153,8 @@ class SkyEcho : public PollingComponent {
   bool get_ownship_age_ms(uint32_t *age_ms) const;
 
   /// Add an aircraft heard on FLARM by another receiver, such as the tug's LoRa relay. It joins the SkyEcho's own
-  /// traffic, as the same aircraft when the SkyEcho reports its address too. This aircraft's own FLARM is dropped.
+  /// traffic, as the same aircraft when the SkyEcho reports its address too. With filter_own_flarm, this aircraft's own
+  /// FLARM is dropped.
   void add_flarm_target(const FlarmTarget &target);
 
   // Public accessor methods for text sensor
@@ -221,6 +224,7 @@ class SkyEcho : public PollingComponent {
   FlarmParser flarm_parser_{};
   TrafficManager traffic_manager_{};
   OwnFlarmFilter own_flarm_{};
+  bool filter_own_flarm_{false};
   // The external fix as an ownship report, and its height above the ellipsoid
   OwnshipT external_{};
   float external_altitude_{0};

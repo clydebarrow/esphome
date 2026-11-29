@@ -32,6 +32,7 @@ CONF_FLARM_UART = "flarm_uart"
 CONF_STATUS_PORT = "status_port"
 CONF_GLIDER_ALARM_ALTITUDE = "glider_alarm_altitude"
 CONF_MAX_ALTITUDE_DIFFERENCE = "max_altitude_difference"
+CONF_FILTER_OWN_FLARM = "filter_own_flarm"
 CONF_MAX_DISTANCE = "max_distance"
 CONF_ON_THREAT_WARNING = "on_threat_warning"
 CONF_WARNING_TIMES = "warning_times"
@@ -107,6 +108,8 @@ CONFIG_SCHEMA = cv.All(
                 CONF_WARNING_TIMES, default=["30s", "20s", "10s", "5s"]
             ): cv.ensure_list(cv.positive_time_period_seconds),
             cv.Optional(CONF_ON_THREAT_WARNING): automation.validate_automation({}),
+            # Drop a FLARM target given by add_flarm_target() that stays alongside this aircraft, as its own FLARM.
+            cv.Optional(CONF_FILTER_OWN_FLARM, default=False): cv.boolean,
         }
     ).extend(cv.polling_component_schema("1s")),
     validate_warning_times,
@@ -133,6 +136,7 @@ async def to_code(config):
     cg.add(var.set_alarm_time(config[CONF_ALARM_TIME].total_seconds))
     cg.add(var.set_max_distance(config[CONF_MAX_DISTANCE]))
     cg.add(var.set_max_altitude_difference(config[CONF_MAX_ALTITUDE_DIFFERENCE]))
+    cg.add(var.set_filter_own_flarm(config[CONF_FILTER_OWN_FLARM]))
     warning_times = sorted(
         {t.total_seconds for t in config[CONF_WARNING_TIMES]}, reverse=True
     )
