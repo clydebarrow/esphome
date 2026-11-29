@@ -613,6 +613,15 @@ display:
                        id(message) == 4 ? "Battery low" : "Off");
               if (id(message) == 4)
                 it.print(100, 146, id(font_medium), Color::BLACK, TextAlign::TOP_CENTER, "Charge it first");
+              {
+                char name[flarm_receiver::FlarmReceiver::REGISTRATION_SIZE];
+                if (flarm_receiver::FlarmReceiver::australian_registration(id(flarm).get_own_address(), name)) {
+                  it.print(100, 176, id(font_medium), Color::BLACK, TextAlign::TOP_CENTER, name);
+                } else {
+                  it.printf(100, 176, id(font_medium), Color::BLACK, TextAlign::TOP_CENTER, "%06X",
+                            (unsigned) id(flarm).get_own_address());
+                }
+              }
               break;
           }
 
