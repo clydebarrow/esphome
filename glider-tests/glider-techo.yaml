@@ -558,7 +558,10 @@ display:
           if (!flarm_receiver::FlarmReceiver::australian_registration(id(flarm).get_own_address(), buf))
             snprintf(buf, sizeof(buf), "%06X", (unsigned) id(flarm).get_own_address());
           box(0, 2, "FLARM ID", buf);
-          if (id(battery_voltage).has_state()) {
+          // On USB the battery reads its charging voltage, as on the traffic page
+          if (techo_usb_power()) {
+            snprintf(buf, sizeof(buf), "USB");
+          } else if (id(battery_voltage).has_state()) {
             snprintf(buf, sizeof(buf), "%.2f V", id(battery_voltage).state);
           } else {
             snprintf(buf, sizeof(buf), "-");
