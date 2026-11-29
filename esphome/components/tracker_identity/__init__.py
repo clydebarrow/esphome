@@ -22,6 +22,7 @@ The port answers these lines, the first two as the CubeCell tracker's does:
 
 import esphome.codegen as cg
 from esphome.components.const import CONF_FLARM_RECEIVER_ID
+from esphome.components.logger import request_console
 from esphome.components.packet_interface.layers.basic_addressing import BasicAddressing
 from esphome.components.packet_interface.layers.xxtea_encryption import XxteaEncryption
 import esphome.config_validation as cv
@@ -130,6 +131,10 @@ def _add_identity_partition() -> None:
 async def to_code(config: ConfigType) -> None:
     if CORE.is_nrf52:
         _add_identity_partition()
+    else:
+        # The identity is read from the logger's port; on USB Serial/JTAG the driver's receive buffer is otherwise
+        # 65 bytes, which a SET line overruns
+        request_console()
     var = cg.new_Pvariable(config[CONF_ID])
     await cg.register_component(var, config)
     cg.add(var.set_addressing(await cg.get_variable(config[CONF_ADDRESSING_ID])))
