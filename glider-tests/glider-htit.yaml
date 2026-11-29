@@ -111,7 +111,9 @@ display:
       const int row = 13;
       int y = 0;
       it.fill(Color::BLACK);
-      if (!id(identity).is_set()) {
+      if (id(identity).is_flarm_only()) {
+        it.printf(0, y, id(small), Color::WHITE, "%s  FLARM only", id(identity).name());
+      } else if (!id(identity).is_set()) {
         it.printf(0, y, id(small), Color(0xFF8000), "Not set up");
       } else if (id(tracker).is_flying()) {
         const uint32_t s = id(tracker).flight_seconds();

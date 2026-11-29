@@ -98,6 +98,8 @@ class FlarmReceiver : public Component,
   /// The registration of the aircraft, such as "GKP" or "VH-GKP", whose ICAO address is sent unless one was
   /// configured. An empty or unknown registration sends the FLARM ID made from the MAC address.
   void set_registration(const char *registration);
+  /// An ICAO address to send in place of the registration's, unless one was configured; 0 for none
+  void set_given_address(uint32_t address);
 
   /// The ICAO address of an Australian registration, three letters or digits after "VH-"; false if it is not one.
   static bool australian_address(const char *registration, uint32_t &address);
@@ -126,6 +128,8 @@ class FlarmReceiver : public Component,
  protected:
   /// The last registration given, used again by setup()
   std::string registration_;
+  /// The address from set_given_address(), used again by setup()
+  uint32_t given_address_{0};
   struct Traffic {
     LegacyTarget target;
     uint32_t last_seen_ms;

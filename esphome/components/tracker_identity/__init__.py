@@ -1,16 +1,21 @@
 """A glider tracker's identity (LoRa address, key and registration) kept in flash, apart from the firmware.
 
 One firmware build serves every tracker of a board type: the identity is written once by the flight-upload Worker's
-tracker page, and an update leaves it alone. Until it is written, the tracker sends nothing on LoRa. On ESP32 it is
+tracker page, and an update leaves it alone. Until it is written, the tracker sends nothing on LoRa. A FLARM-only
+identity, which anyone can write from the public tracker page, gives only the ICAO address sent on FLARM, and the
+registration for the Bluetooth name; the tracker still sends nothing on LoRa. On ESP32 it is
 written over the USB serial port and kept in preferences. On nRF52 with the Adafruit bootloader it is in its own flash
 page at 0xE9000, which the page writes as one more block of the set-up UF2; the update UF2 has no block there.
 
-The port answers two lines, as the CubeCell tracker's does:
+The port answers these lines, the first two as the CubeCell tracker's does:
 
-- ``ID``: ``ID {"project": ..., "build": ..., "set": ..., "address": ..., "registration": ..., "mac": ...}``, never
-  the key.
+- ``ID``: ``ID {"project": ..., "build": ..., "set": ..., "flarm_only": ..., "address": ..., "registration": ...,
+  "mac": ..., "flarm": ...}``, never the key. ``set`` is true for a club identity; ``flarm`` is the address sent on
+  FLARM, 0 without FLARM.
 - ``SET <registration> <address in hex> <64 hex digits of key>``: ``SET OK``, then a restart to apply it, or
   ``SET ERR <reason>``. On nRF52, always ``SET ERR``.
+- ``FLARM <ICAO address, 6 hex digits> [<registration>]``: a FLARM-only identity, answered as SET is. Refused with a
+  club identity, which only SET changes.
 """
 
 import esphome.codegen as cg

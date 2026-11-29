@@ -520,7 +520,9 @@ display:
           it.filled_rectangle(0, 172, 200, 2, Color::BLACK);
           it.printf(2, 178, id(font_small), Color::BLACK, "RX %u  TX %u", (unsigned) id(flarm).get_packet_count(),
                     (unsigned) id(flarm).get_transmit_count());
-          if (!id(identity).is_set()) {
+          if (id(identity).is_flarm_only()) {
+            it.print(198, 178, id(font_small), Color::BLACK, TextAlign::TOP_RIGHT, id(identity).name());
+          } else if (!id(identity).is_set()) {
             it.print(198, 178, id(font_small), Color::BLACK, TextAlign::TOP_RIGHT, "Not set up");
           } else if (id(tracker).is_flying()) {
             const uint32_t s = id(tracker).flight_seconds();
@@ -543,7 +545,7 @@ display:
           it.fill(Color::WHITE);
           snprintf(buf, sizeof(buf), "%u%s", g.satellites, id(flarm).has_gps_fix() ? "" : " no fix");
           box(0, 0, "SATS", buf);
-          box(1, 0, "GLIDER", id(identity).is_set() ? id(identity).registration() : "Not set up");
+          box(1, 0, "GLIDER", id(identity).name()[0] != '\0' ? id(identity).name() : "Not set up");
           if (id(tracker).is_flying()) {
             const uint32_t s = id(tracker).flight_seconds();
             snprintf(buf, sizeof(buf), "%u:%02u", unsigned(s / 3600), unsigned(s / 60 % 60));

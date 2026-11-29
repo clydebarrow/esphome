@@ -111,6 +111,11 @@ bool FlarmReceiver::australian_registration(uint32_t address, char *registration
   return true;
 }
 
+void FlarmReceiver::set_given_address(uint32_t address) {
+  this->given_address_ = address;
+  this->set_registration(this->registration_.c_str());
+}
+
 void FlarmReceiver::set_registration(const char *given) {
   // A copy first: the argument may be this->registration_ itself
   const std::string copy = given;
@@ -122,6 +127,12 @@ void FlarmReceiver::set_registration(const char *given) {
     if (*registration != '\0') {
       ESP_LOGD(TAG, "Registration %s ignored: the address is configured", registration);
     }
+    return;
+  }
+  if (this->given_address_ != 0) {
+    this->own_address_ = this->given_address_;
+    this->own_address_type_ = ADDRESS_TYPE_ICAO;
+    ESP_LOGI(TAG, "Sending as ICAO address %06" PRIX32, this->given_address_);
     return;
   }
   uint32_t address;

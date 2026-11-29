@@ -87,4 +87,44 @@ TEST(IdentityPage, RegistrationUpperCase) {
   EXPECT_STREQ(parsed.registration, "VH-GEW");
 }
 
+TEST(IdentityPage, FlarmOnly) {
+  Identity identity;
+  identity.flarm_address = 0x7C1FD7;
+  strcpy(identity.registration, "VH-GKP");
+  uint8_t page[IDENTITY_PAGE_SIZE];
+  make_identity_page(identity, page);
+  // The same bytes are checked by the Worker's tests of the page it writes
+  EXPECT_EQ(hex(page, IDENTITY_PAGE_SIZE), "474944320100000000000000000000000000000000000000"
+                                           "0000000000000000000000000000000056482d474b50000000000000"
+                                           "0000000000d71f7ccb365265");
+  Identity parsed;
+  ASSERT_TRUE(parse_identity_page(page, parsed));
+  EXPECT_FALSE(parsed.is_club());
+  EXPECT_EQ(parsed.flarm_address, 0x7C1FD7u);
+  EXPECT_STREQ(parsed.registration, "VH-GKP");
+}
+
+TEST(IdentityPage, FlarmOnlyWithoutRegistration) {
+  Identity identity;
+  identity.flarm_address = 0x123456;
+  uint8_t page[IDENTITY_PAGE_SIZE];
+  make_identity_page(identity, page);
+  Identity parsed;
+  ASSERT_TRUE(parse_identity_page(page, parsed));
+  EXPECT_EQ(parsed.flarm_address, 0x123456u);
+  EXPECT_STREQ(parsed.registration, "");
+}
+
+TEST(IdentityPage, RejectsNoAddressAtAll) {
+  Identity identity;
+  strcpy(identity.registration, "VH-GKP");
+  uint8_t page[IDENTITY_PAGE_SIZE];
+  make_identity_page(identity, page);
+  Identity parsed;
+  EXPECT_FALSE(parse_identity_page(page, parsed));
+  identity.flarm_address = 0xFFFFFF;
+  make_identity_page(identity, page);
+  EXPECT_FALSE(parse_identity_page(page, parsed));
+}
+
 }  // namespace esphome::tracker_identity::testing

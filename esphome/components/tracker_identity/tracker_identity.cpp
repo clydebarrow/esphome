@@ -1,5 +1,6 @@
 #include "tracker_identity.h"
 
+#include <cinttypes>
 #include <cstring>
 
 #include "esphome/components/logger/logger.h"
@@ -22,6 +23,8 @@
 namespace esphome::tracker_identity {
 
 ESPHOME_LOG_TAG(TAG, "tracker_identity");
+// The size a club identity has always been stored with, so an update keeps it
+static_assert(sizeof(TrackerIdentity::Stored) == 56);
 static constexpr size_t MAX_LINE = 160;
 
 #ifdef USE_ZEPHYR
@@ -42,18 +45,37 @@ static bool load_identity_page(Identity &identity) {
 
 void TrackerIdentity::setup() {
 #ifdef USE_ZEPHYR
-  this->set_ = load_identity_page(this->identity_);
+  if (load_identity_page(this->identity_)) {
+    this->set_ = this->identity_.is_club();
+    this->flarm_only_ = !this->set_;
+  }
 #else
   this->pref_ = global_preferences->make_preference<Stored>(fnv1_hash("tracker_identity"), true);
+  this->flarm_pref_ = global_preferences->make_preference<FlarmStored>(fnv1_hash("tracker_identity_flarm"), true);
   Stored stored{};
-  this->set_ = this->pref_.load(&stored) && stored.magic == MAGIC && stored.identity.address != 0;
-  if (this->set_)
-    this->identity_ = stored.identity;
+  FlarmStored flarm{};
+  if (this->pref_.load(&stored) && stored.magic == MAGIC && stored.address != 0) {
+    this->set_ = true;
+    this->identity_.address = stored.address;
+    memcpy(this->identity_.key, stored.key, KEY_SIZE);
+    memcpy(this->identity_.registration, stored.registration, REGISTRATION_SIZE);
+  } else if (this->flarm_pref_.load(&flarm) && flarm.magic == FLARM_MAGIC && flarm.flarm_address != 0 &&
+             flarm.flarm_address <= MAX_FLARM_ADDRESS) {
+    this->flarm_only_ = true;
+    this->identity_.flarm_address = flarm.flarm_address;
+    memcpy(this->identity_.registration, flarm.registration, REGISTRATION_SIZE);
+  }
 #endif
+  if (this->identity_.registration[0] != '\0') {
+    memcpy(this->name_, this->identity_.registration, sizeof(this->name_));
+  } else if (this->flarm_only_) {
+    snprintf(this->name_, sizeof(this->name_), "%06" PRIX32, this->identity_.flarm_address);
+  }
   this->apply_();
 }
 
-// Gives the identity to the layers and components that use it; without one the tracker sends nothing
+// Gives the identity to the layers and components that use it. Without a club identity the tracker sends nothing on
+// LoRa
 void TrackerIdentity::apply_() {
   if (this->set_) {
     this->addressing_->set_address(this->identity_.address);
@@ -64,13 +86,15 @@ void TrackerIdentity::apply_() {
     this->tracker_->set_identified(this->set_);
 #endif
 #ifdef USE_TRACKER_IDENTITY_FLARM
-  if (this->flarm_ != nullptr && this->set_)
+  if (this->flarm_ != nullptr && (this->set_ || this->flarm_only_)) {
+    this->flarm_->set_given_address(this->identity_.flarm_address);
     this->flarm_->set_registration(this->identity_.registration);
+  }
 #endif
 #ifdef USE_TRACKER_IDENTITY_BLE
-  if (this->ble_ != nullptr && this->set_) {
+  if (this->ble_ != nullptr && this->name_[0] != '\0') {
     // A Bluetooth name is at most 20 characters
-    snprintf(this->ble_name_, sizeof(this->ble_name_), "%.14s FLARM", this->identity_.registration);
+    snprintf(this->ble_name_, sizeof(this->ble_name_), "%.14s FLARM", this->name_);
     this->ble_->set_name(this->ble_name_);
   }
 #endif
@@ -125,21 +149,34 @@ void TrackerIdentity::handle_line_(const std::string &line) {
   if (line == "ID") {
     char mac[MAC_ADDRESS_PRETTY_BUFFER_SIZE];
     get_mac_address_pretty_into_buffer(mac);
-    this->answer_(
-        id_line(App.get_name().c_str(), uint32_t(App.get_build_time()), this->set_ ? &this->identity_ : nullptr, mac));
+    uint32_t flarm = 0;
+#ifdef USE_TRACKER_IDENTITY_FLARM
+    if (this->flarm_ != nullptr)
+      flarm = this->flarm_->get_own_address();
+#endif
+    this->answer_(id_line(App.get_name().c_str(), uint32_t(App.get_build_time()),
+                          this->set_ || this->flarm_only_ ? &this->identity_ : nullptr, mac, flarm));
     return;
   }
-  if (line.rfind("SET ", 0) != 0)
-    return;
+  if (line.starts_with("SET ")) {
+    this->handle_set_(line.substr(4));
+  } else if (line.starts_with("FLARM ")) {
+    this->handle_flarm_(line.substr(6));
+  }
+}
+
+void TrackerIdentity::handle_set_(const std::string &args) {
 #ifdef USE_ZEPHYR
   this->answer_("SET ERR set up from the tracker page, which writes the identity into the firmware file\r\n");
 #else
   Identity identity;
-  if (const char *error = parse_set(line.substr(4), identity)) {
+  if (const char *error = parse_set(args, identity)) {
     this->answer_(std::string("SET ERR ") + error + "\r\n");
     return;
   }
-  Stored stored{MAGIC, identity};
+  Stored stored{MAGIC, identity.address, {}, {}};
+  memcpy(stored.key, identity.key, KEY_SIZE);
+  memcpy(stored.registration, identity.registration, sizeof(stored.registration));
   if (!this->pref_.save(&stored) || !global_preferences->sync()) {
     this->answer_("SET ERR the identity could not be saved\r\n");
     return;
@@ -151,9 +188,38 @@ void TrackerIdentity::handle_line_(const std::string &line) {
 #endif
 }
 
+void TrackerIdentity::handle_flarm_(const std::string &args) {
+#ifdef USE_ZEPHYR
+  this->answer_("FLARM ERR set up from the tracker page, which writes the identity into the firmware file\r\n");
+#else
+  // A club identity, with the LoRa key, is changed only by SET
+  if (this->set_) {
+    this->answer_("FLARM ERR this tracker is set up for the club\r\n");
+    return;
+  }
+  Identity identity;
+  if (const char *error = parse_flarm(args, identity)) {
+    this->answer_(std::string("FLARM ERR ") + error + "\r\n");
+    return;
+  }
+  FlarmStored stored{FLARM_MAGIC, identity.flarm_address, {}};
+  memcpy(stored.registration, identity.registration, sizeof(stored.registration));
+  if (!this->flarm_pref_.save(&stored) || !global_preferences->sync()) {
+    this->answer_("FLARM ERR the identity could not be saved\r\n");
+    return;
+  }
+  ESP_LOGI(TAG, "FLARM-only identity set: %06" PRIX32 " %s; restarting to use it", identity.flarm_address,
+           identity.registration);
+  this->answer_("FLARM OK\r\n");
+  this->set_timeout(500, []() { App.safe_reboot(); });
+#endif
+}
+
 void TrackerIdentity::dump_config() {
   if (this->set_) {
     ESP_LOGCONFIG(TAG, "Tracker identity: %s at 0x%04X", this->identity_.registration, this->identity_.address);
+  } else if (this->flarm_only_) {
+    ESP_LOGCONFIG(TAG, "Tracker identity: FLARM only, %s; nothing is sent on LoRa", this->name_);
   } else {
     ESP_LOGCONFIG(TAG, "Tracker identity: not set, so nothing is sent on LoRa");
   }

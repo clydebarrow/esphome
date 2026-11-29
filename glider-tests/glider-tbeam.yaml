@@ -202,7 +202,10 @@ display:
     lambda: |-
       const auto &gps = id(gnss).get_data();
       const bool fix = id(gnss).get_age(gps::GPS_FIELD_LOCATION) < 3000;
-      if (!id(identity).is_set()) {
+      if (id(identity).is_flarm_only()) {
+        it.print(0, 0, id(small), id(identity).name());
+        it.print(0, 14, id(small), "FLARM only");
+      } else if (!id(identity).is_set()) {
         it.print(0, 0, id(small), "Not set up");
       } else {
         it.print(0, 0, id(small), id(identity).registration());
