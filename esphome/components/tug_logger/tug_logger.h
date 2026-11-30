@@ -192,6 +192,8 @@ class TugLogger : public Component
   size_t failed_count() const { return this->failed_.load(); }
   size_t review_count();
   float battery_voltage() const { return this->battery_ != nullptr ? this->battery_->state : NAN; }
+  /// True while external power is on; false without a sensor for it.
+  bool external_power() const { return this->external_power_ != nullptr && this->external_power_->state; }
   bool on_skyecho_network() const { return this->on_skyecho_network_.load(); }
   /// Confirms a tow and updates the queue count.
   ConfirmResult confirm(uint32_t id);
@@ -344,7 +346,11 @@ class TugLogger : public Component
   uint32_t last_network_check_ms_{0};
   uint32_t last_activity_ms_{0};
   uint32_t power_lost_ms_{0};
-  uint32_t shutdown_window_ms_{600000};
+  uint32_t last_gps_ms_{0};
+  uint32_t last_power_log_ms_{0};
+  // What last kept the device on, for the log when it changes; nullptr for nothing
+  const char *power_hold_{nullptr};
+  uint32_t shutdown_window_ms_{1800000};
   bool store_ready_{false};
   bool provisioned_{false};
   bool card_ok_{false};

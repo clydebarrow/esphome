@@ -101,9 +101,10 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(
                 CONF_LANDING_CONFIRM, default="10s"
             ): cv.positive_time_period_milliseconds,
-            # How long the device stays up on battery when idle, to upload what is queued
+            # On battery and not flying, the device powers off after this long with no GPS position and no touch:
+            # with no GPS for so long, it is indoors
             cv.Optional(
-                CONF_SHUTDOWN_WINDOW, default="10min"
+                CONF_SHUTDOWN_WINDOW, default="30min"
             ): cv.positive_time_period_milliseconds,
             # For testing against another server: used instead of the values in the tug's file on the card
             cv.Optional(CONF_UPLOAD_URL): cv.string_strict,

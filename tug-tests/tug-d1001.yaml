@@ -72,9 +72,24 @@ deep_sleep:
     mode: ANY_HIGH
 
 script:
+  # Sets the backlight at once, if it is on and not already at that level
+  - id: set_backlight
+    parameters:
+      level: float
+    then:
+      - lambda: |-
+          if (!id(backlight).current_values.is_on() ||
+              std::fabs(id(backlight).current_values.get_brightness() - level) < 0.01f)
+            return;
+          auto call = id(backlight).make_call();
+          call.set_brightness(level);
+          call.set_transition_length(0);
+          call.perform();
   - id: power_down_script
     mode: single
     then:
+      # A dimmed display is paused, and would not show the countdown
+      - lvgl.resume:
       - lvgl.label.update:
           id: power_down_label
           hidden: false
@@ -140,3 +155,37 @@ script:
             gpio_hold_en(GPIO_NUM_13);
           });
       - deep_sleep.enter: sleeper
+
+# The backlight dims after 2 minutes without a touch, except in flight: LVGL pauses, so the touch that wakes it isn't
+# also taken by a button. A touch, or a takeoff (tug-common.yaml), resumes it. A resume counts as use of the screen for
+# the power off on battery.
+lvgl:
+  on_idle:
+    - timeout: 2min
+      then:
+        - if:
+            condition:
+              lambda: return !id(powering_off) && !id(logger_id).is_flying();
+            then:
+              - lvgl.pause:
+              # The output's min_power (15%) is the lowest; a brightness of 0 would turn the light off
+              - script.execute:
+                  id: set_backlight
+                  level: 0.01
+  on_resume:
+    - lambda: id(logger_id).note_activity();
+    - if:
+        condition:
+          lambda: return !id(powering_off);
+        then:
+          - script.execute:
+              id: set_backlight
+              level: 1.0
+
+touchscreen:
+  - id: !extend touch
+    on_release:
+      - if:
+          condition: lvgl.is_paused
+          then:
+            - lvgl.resume:

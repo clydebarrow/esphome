@@ -50,7 +50,11 @@ FlightEvent FlightDetector::update(const PositionSample &sample) {
     this->crossing_ = true;
     this->crossing_ms_ = sample.now_ms;
     this->crossing_epoch_ = sample.epoch;
+    this->landing_pressure_.clear();
   }
+  if (this->flying_ && sample.pressure_valid &&
+      (this->flight_.pressure_source == 0 || sample.pressure_source == this->flight_.pressure_source))
+    this->landing_pressure_.add(sample.now_ms, sample.pressure_m);
   const uint32_t held_ms = sample.now_ms - this->crossing_ms_;
   if (!this->flying_) {
     if (held_ms < this->settings_.takeoff_confirm_ms)
@@ -63,6 +67,7 @@ FlightEvent FlightDetector::update(const PositionSample &sample) {
   // The flight ended when the aircraft first slowed, not when that was confirmed
   this->flight_.elapsed_s = (this->crossing_ms_ - this->launch_ms_) / 1000;
   this->flight_.climb_s = std::min(this->flight_.climb_s, this->flight_.elapsed_s);
+  this->apply_landing_reference_(sample.now_ms);
   this->flying_ = false;
   this->crossing_ = false;
   return FlightEvent::FLIGHT_EVENT_LANDED;
@@ -77,6 +82,8 @@ void FlightDetector::start_flight_(const PositionSample &sample) {
   this->current_height_ft_ = 0;
   this->has_anchor_ = false;
   this->last_pressure_ms_ = this->launch_ms_;
+  this->landing_pressure_.clear();
+  this->landing_reference_used_ = false;
   if (this->crossing_epoch_ != 0) {
     this->flight_.launch = this->crossing_epoch_;
   } else if (sample.epoch != 0) {
@@ -143,6 +150,15 @@ void FlightDetector::track_flight_(const PositionSample &sample) {
     if (sample.pressure_valid) {
       this->flight_.kind = AltitudeKind::ALTITUDE_KIND_PRESSURE;
       this->flight_.pressure_source = sample.pressure_source;
+      // Started in the air: the pressure altitude at the field is estimated from the GPS height above it, which is
+      // nearer than taking the pressure altitude as the true one, as on a high or low pressure day that is hundreds of
+      // feet out. The landing roll replaces it.
+      if (!this->flight_.has_reference && sample.geometric_valid) {
+        this->flight_.reference_m =
+            sample.pressure_m - (sample.geometric_m - this->flight_.field_elevation_ft * METERS_PER_FOOT);
+        this->flight_.has_reference = true;
+        this->flight_.reference_estimated = true;
+      }
     } else if (sample.geometric_valid) {
       this->flight_.kind = AltitudeKind::ALTITUDE_KIND_GEOMETRIC;
       this->flight_.geometric_source = sample.geometric_source;
@@ -187,6 +203,27 @@ bool FlightDetector::height_for_(const PositionSample &sample, float &height_ft)
   height_ft = this->anchor_height_ft_ + (sample.geometric_m - this->anchor_geometric_m_) / METERS_PER_FOOT;
   this->flight_.approximate = true;
   return true;
+}
+
+void FlightDetector::apply_landing_reference_(uint32_t now_ms) {
+  this->landing_reference_used_ = false;
+  if (this->flight_.kind != AltitudeKind::ALTITUDE_KIND_PRESSURE)
+    return;
+  float landing_m;
+  if (!this->landing_pressure_.mean(now_ms, this->settings_.reference_window_ms, this->settings_.max_reference_age_ms,
+                                    landing_m))
+    return;
+  const float zero_m =
+      this->flight_.has_reference ? this->flight_.reference_m : this->flight_.field_elevation_ft * METERS_PER_FOOT;
+  if (this->flight_.has_reference && !this->flight_.reference_estimated && landing_m >= zero_m)
+    return;
+  const int32_t shift_ft = int32_t(std::lround((zero_m - landing_m) / METERS_PER_FOOT));
+  this->flight_.max_height_ft += shift_ft;
+  this->current_height_ft_ += shift_ft;
+  this->flight_.reference_m = landing_m;
+  this->flight_.has_reference = true;
+  this->flight_.reference_estimated = false;
+  this->landing_reference_used_ = true;
 }
 
 void GroundAltitudes::add(uint32_t now_ms, float altitude_m) {
@@ -243,6 +280,8 @@ void FlightDetector::resume(const FlightSnapshot &snapshot, uint32_t now_ms) {
   // The GPS altitude to carry on from is not saved: the next pressure altitude gives one
   this->has_anchor_ = false;
   this->last_pressure_ms_ = now_ms;
+  this->landing_pressure_.clear();
+  this->landing_reference_used_ = false;
 }
 
 }  // namespace esphome::tug_logger

@@ -89,8 +89,10 @@ Worker (`POST /api/tows` in `clydebarrow/flight-upload`). This branch (`tug`) is
   tows wait until it is off or out of range.
 - **A restart in flight:** a flight on the card is carried on if the aircraft is moving when a position arrives, and
   is otherwise closed at its last saved figures. Either way it is marked approximate.
-- **On battery** with no external power, not flying and no touch for `shutdown_window`, the device runs the shutdown
-  hooks (which unmount the card) and releases power hold.
+- **On battery** for `shutdown_window` (30 minutes), not flying, and with no GPS position and no touch for that long,
+  the device runs the shutdown hooks (which unmount the card) and releases power hold. No GPS for so long means it is
+  indoors. Each change in what keeps it on is logged, and on battery a status every 5 minutes.
+- **The backlight** (D1001) dims after 2 minutes without a touch, except in flight, and comes back on a touch.
 
 - **The display** is portrait, with a light and a dark theme chosen in Settings. Re-initialising LVGL's default theme
   changes it while running; button text is set by `TugUi::set_dark_mode()`.

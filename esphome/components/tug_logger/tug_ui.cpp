@@ -1,4 +1,5 @@
 #include "tug_ui.h"
+#include "battery.h"
 
 #if defined(USE_LVGL) && (defined(USE_ESP32) || defined(USE_HOST))
 
@@ -17,6 +18,11 @@
 #include "esphome/core/log.h"
 
 namespace esphome::tug_logger {
+
+// Material Design Icons glyphs in UTF-8, from bold_28's extras: Wi-Fi joined, joining and off
+static constexpr const char *ICON_WIFI = "\U000F05A9";
+static constexpr const char *ICON_WIFI_JOINING = "\U000F16C7";
+static constexpr const char *ICON_WIFI_OFF = "\U000F05AA";
 
 ESPHOME_LOG_TAG(TAG, "tug_ui");
 
@@ -199,13 +205,19 @@ void TugUi::set_status_() {
   if (ssid.size() > STATUS_SSID_LENGTH)
     ssid = ssid.substr(0, STATUS_SSID_LENGTH - 1) + "~";
   if (network::is_connected()) {
-    status += "   Wi-Fi: " + (ssid.empty() ? std::string(logger->on_skyecho_network() ? "SkyEcho" : "on") : ssid);
+    status += std::string("   ") + ICON_WIFI + " " +
+              (ssid.empty() ? std::string(logger->on_skyecho_network() ? "SkyEcho" : "on") : ssid);
   } else {
-    status += joining ? "   Wi-Fi: joining" : "   Wi-Fi: off";
+    status += std::string("   ") + (joining ? ICON_WIFI_JOINING : ICON_WIFI_OFF);
   }
-  const float battery = logger->battery_voltage();
-  if (!std::isnan(battery))
-    status += Text("   %.1f V", battery).text;
+  // On external power the battery reads its charging voltage, which says little about its charge: a charging icon then
+  const int battery = battery_percent(logger->battery_voltage());
+  const bool charging = logger->external_power();
+  if (battery >= 0) {
+    status += "   ";
+    status += battery_icon(battery, charging, BATTERY_LOW_PERCENT);
+    status += Text(" %d%%", battery).text;
+  }
   const uint32_t flight = logger->flight_today_s(), fuel = logger->since_refuel_s();
   status += Text("\nTows %u   Flight %u:%02u   Fuel %u:%02u   Queued %zu", unsigned(logger->tows_today()),
                  unsigned(flight / 3600), unsigned(flight % 3600 / 60), unsigned(fuel / 3600),
@@ -221,6 +233,8 @@ void TugUi::set_status_() {
     problems += Text("%zu REFUSED   ", logger->failed_count()).text;
   if (logger->flight_data_lost())
     problems += "GPS LOST   ";
+  if (battery >= 0 && battery < BATTERY_LOW_PERCENT && !charging)
+    problems += Text("BATTERY LOW %d%%   ", battery).text;
   const bool warning = !problems.empty();
   status += "\n" + problems;
   lv_label_set_text(this->w_.status, status.c_str());
@@ -447,10 +461,6 @@ void TugUi::fill_picker_() {
           this);
     });
   }
-  // Blank clears an optional field, which the keyboard alone makes hard to reach
-  if (this->field_ != TowField::TOW_FIELD_GLIDER && this->field_ != TowField::TOW_FIELD_TUG &&
-      this->picker_filter_.empty())
-    this->add_row_(this->w_.picker_list, "(blank)", [this]() { this->accept_(""); });
   for (const std::string &name : this->picker_names_) {
     if (name_matches(name, this->picker_filter_))
       this->add_name_row_(name);
@@ -505,7 +515,8 @@ void TugUi::picker_text_changed() {
     this->delete_armed_.clear();
     this->fill_picker_();
   }
-  if (this->field_ == TowField::TOW_FIELD_GLIDER)
+  // Registrations stay in capitals
+  if (this->field_ == TowField::TOW_FIELD_GLIDER || this->field_ == TowField::TOW_FIELD_TUG)
     return;
   // Leave the keyboard alone on the number and symbol pages
   const lv_keyboard_mode_t mode = lv_keyboard_get_mode(this->w_.picker_keyboard);

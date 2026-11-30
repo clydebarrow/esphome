@@ -418,4 +418,62 @@ TEST(TugFlightDetector, ResumesAFlightAfterARestart) {
   EXPECT_EQ(flight.detector.flight().elapsed_s, 310u);
 }
 
+// On a high pressure day at a field 40 ft up, where the pressure altitude reads 400 ft: started in the air at 1200 ft
+TEST(TugFlightDetector, AirStartEstimatesTheReferenceFromGps) {
+  DetectorSettings settings;
+  settings.field_elevation_ft = 40;
+  Flight flight(settings);
+  ASSERT_EQ(flight.run(10, 70, 1240, 1600), FlightEvent::FLIGHT_EVENT_TAKEOFF);
+  flight.run(5, 70, 1540, 1900);
+  EXPECT_TRUE(flight.detector.flight().reference_estimated);
+  EXPECT_EQ(flight.detector.flight().max_height_ft, 1500);
+  EXPECT_TRUE(flight.detector.flight().approximate);
+}
+
+TEST(TugFlightDetector, AirStartTakesTheLandingRollAsTheReference) {
+  DetectorSettings settings;
+  settings.field_elevation_ft = 40;
+  Flight flight(settings);
+  flight.run(10, 70, 1240, 1600);
+  flight.run(5, 70, 1540, 1900);
+  // GPS read 20 ft high in the air: the landing roll puts the field at 420 ft of pressure altitude
+  ASSERT_EQ(flight.run(15, 10, 60, 420), FlightEvent::FLIGHT_EVENT_LANDED);
+  EXPECT_TRUE(flight.detector.landing_reference_used());
+  EXPECT_FALSE(flight.detector.flight().reference_estimated);
+  EXPECT_EQ(flight.detector.flight().max_height_ft, 1480);
+}
+
+TEST(TugFlightDetector, AirStartWithoutGpsTakesTheLandingRoll) {
+  DetectorSettings settings;
+  settings.field_elevation_ft = 40;
+  Flight flight(settings);
+  // Until the landing, the pressure altitude less the field elevation
+  ASSERT_EQ(flight.run(10, 70, -1, 1600), FlightEvent::FLIGHT_EVENT_TAKEOFF);
+  flight.run(5, 70, -1, 1900);
+  EXPECT_EQ(flight.detector.flight().max_height_ft, 1860);
+  ASSERT_EQ(flight.run(15, 10, -1, 400), FlightEvent::FLIGHT_EVENT_LANDED);
+  EXPECT_TRUE(flight.detector.landing_reference_used());
+  EXPECT_EQ(flight.detector.flight().max_height_ft, 1500);
+}
+
+TEST(TugFlightDetector, LowerLandingRollMovesTheReference) {
+  Flight flight;
+  flight.run(30, 0, 1500, 1000);
+  ASSERT_EQ(flight.run(10, 60, 1500, 1000), FlightEvent::FLIGHT_EVENT_TAKEOFF);
+  flight.run(5, 70, 3500, 3000);
+  ASSERT_EQ(flight.run(15, 10, 1500, 950), FlightEvent::FLIGHT_EVENT_LANDED);
+  EXPECT_TRUE(flight.detector.landing_reference_used());
+  EXPECT_EQ(flight.detector.flight().max_height_ft, 2050);
+}
+
+TEST(TugFlightDetector, HigherLandingRollKeepsTheGroundReference) {
+  Flight flight;
+  flight.run(30, 0, 1500, 1000);
+  flight.run(10, 60, 1500, 1000);
+  flight.run(5, 70, 3500, 3000);
+  ASSERT_EQ(flight.run(15, 10, 1500, 1050), FlightEvent::FLIGHT_EVENT_LANDED);
+  EXPECT_FALSE(flight.detector.landing_reference_used());
+  EXPECT_EQ(flight.detector.flight().max_height_ft, 2000);
+}
+
 }  // namespace esphome::tug_logger::testing

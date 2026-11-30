@@ -46,6 +46,8 @@ static constexpr uint32_t NAME_AFTER_POSITION_MS = 2000;
 // The flight record: how much of the time on the ground goes before a takeoff, and how often it is written
 static constexpr size_t GROUND_LINES = 60;
 static constexpr uint32_t FLIGHT_LOG_FLUSH_MS = 10000;
+// On battery, how often the log says what keeps the device on
+static constexpr uint32_t POWER_LOG_MS = 300000;
 
 void TugLogger::setup() {
   this->detector_ = FlightDetector(this->settings_);
@@ -166,7 +168,10 @@ void TugLogger::start_flight_log_(const char *why, const std::string &tug) {
       "the SkyEcho's\n"
       "uptime_s,utc,source,speed_kt,pressure_alt_ft,gps_alt_ft,height_ft,max_height_ft,skyecho_gps,ownship_age_s,"
       "skyecho_gps_alt_ft,lat,lon,course_deg,baro_alt_ft,skyecho_pressure_ft\n",
-      tug.c_str(), why, kind, flight.has_reference ? "" : "(none, the field elevation) ",
+      tug.c_str(), why, kind,
+      !flight.has_reference        ? "(none, the field elevation) "
+      : flight.reference_estimated ? "(estimated in the air from GPS, until the landing roll) "
+                                   : "",
       flight.has_reference ? flight.reference_m / METERS_PER_FOOT : flight.field_elevation_ft,
       flight.approximate ? ", approximate" : "", flight.field_elevation_ft, field, this->pressure_source_text_(flight));
   this->flight_log_ = header;
@@ -194,11 +199,13 @@ void TugLogger::log_sample_(const PositionSample &sample, FlightEvent event) {
     this->flight_log_ += line;
     if (event == FlightEvent::FLIGHT_EVENT_LANDED) {
       const FlightSnapshot &flight = this->detector_.flight();
-      char summary[128];
-      snprintf(summary, sizeof(summary),
-               "# Landed: %" PRIu32 " s, highest %" PRId32 " ft at %" PRIu32 " s, altitude %" PRId32 " ft MSL%s\n",
-               flight.elapsed_s, flight.max_height_ft, flight.climb_s,
-               this->detector_.to_altitude_ft(flight.max_height_ft), flight.approximate ? ", approximate" : "");
+      char summary[192];
+      snprintf(
+          summary, sizeof(summary),
+          "# Landed: %" PRIu32 " s, highest %" PRId32 " ft at %" PRIu32 " s, altitude %" PRId32 " ft MSL%s%s\n",
+          flight.elapsed_s, flight.max_height_ft, flight.climb_s, this->detector_.to_altitude_ft(flight.max_height_ft),
+          flight.approximate ? ", approximate" : "",
+          this->detector_.landing_reference_used() ? "; heights from the pressure altitude on the landing roll" : "");
       this->flight_log_ += summary;
       this->flush_flight_log_();
       this->flight_logging_ = false;
@@ -671,6 +678,20 @@ void TugLogger::tick_() {
   if (!this->detector_.is_flying())
     this->choose_launch_field_();
   const FlightEvent event = this->detector_.update(sample);
+  if (sample.speed_valid || sample.geometric_valid)
+    this->last_gps_ms_ = now;
+  // Heights now measured from the landing roll: the field landed at gives the altitude above sea level
+  if (event == FlightEvent::FLIGHT_EVENT_LANDED && this->detector_.landing_reference_used()) {
+    const Airfield *airfield = this->location_.valid ? nearest_airfield(this->provisioning_.airfields,
+                                                                        this->location_.lat, this->location_.lon)
+                                                     : nullptr;
+    if (airfield != nullptr) {
+      this->detector_.set_flight_field_elevation_ft(airfield->elevation_ft);
+      ESP_LOGI(TAG, "Heights from the pressure altitude on the landing roll at %s", airfield->name.c_str());
+    } else {
+      ESP_LOGI(TAG, "Heights from the pressure altitude on the landing roll");
+    }
+  }
   this->log_sample_(sample, event);
   switch (event) {
     case FlightEvent::FLIGHT_EVENT_TAKEOFF:
@@ -733,22 +754,47 @@ void TugLogger::check_network_() {
 #endif
 }
 
+// On battery the device powers off once it has had no GPS position, no touch and no external power for the shutdown
+// window, and isn't flying: no GPS for that long means it is indoors.
 void TugLogger::check_power_() {
   if (this->external_power_ == nullptr || this->powering_off_)
     return;
   const uint32_t now = millis();
+  const uint32_t window = this->shutdown_window_ms_;
   const bool powered = this->external_power_->state;
-  if (powered || this->detector_.is_flying() || this->has_saved_flight_) {
+  if (powered) {
     this->power_lost_ms_ = 0;
-    return;
-  }
-  if (this->power_lost_ms_ == 0)
+  } else if (this->power_lost_ms_ == 0) {
     this->power_lost_ms_ = now;
-  // The wait starts from the last use of the screen too
-  if (now - this->power_lost_ms_ < this->shutdown_window_ms_ ||
-      now - this->last_activity_ms_ < this->shutdown_window_ms_)
+  }
+  const char *hold = nullptr;
+  if (powered) {
+    hold = "external power";
+  } else if (this->detector_.is_flying()) {
+    hold = "flying";
+  } else if (this->has_saved_flight_) {
+    hold = "a flight to carry on";
+  } else if (now - this->power_lost_ms_ < window) {
+    hold = "external power lately";
+  } else if (now - this->last_gps_ms_ < window) {
+    hold = "a GPS position lately";
+  } else if (now - this->last_activity_ms_ < window) {
+    hold = "a touch lately";
+  }
+  const auto ago_s = [now](uint32_t ms) { return unsigned((now - ms) / 1000); };
+  if (hold != this->power_hold_ || (!powered && now - this->last_power_log_ms_ >= POWER_LOG_MS)) {
+    this->power_hold_ = hold;
+    this->last_power_log_ms_ = now;
+    if (hold != nullptr) {
+      ESP_LOGI(TAG, "Staying on: %s. On battery for %u s, GPS %u s ago, touch %u s ago; off after %u s of none", hold,
+               powered ? 0u : ago_s(this->power_lost_ms_), ago_s(this->last_gps_ms_), ago_s(this->last_activity_ms_),
+               unsigned(window / 1000));
+    }
+  }
+  if (hold != nullptr)
     return;
-  ESP_LOGI(TAG, "Idle on battery: powering off");
+  ESP_LOGI(TAG, "Powering off: on battery for %u s, no GPS for %u s and no touch for %u s, not flying",
+           ago_s(this->power_lost_ms_), ago_s(this->last_gps_ms_), ago_s(this->last_activity_ms_));
   this->powering_off_ = true;
   App.run_safe_shutdown_hooks();
   this->power_off_callback_.call();

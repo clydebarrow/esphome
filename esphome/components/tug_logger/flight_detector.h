@@ -69,6 +69,9 @@ struct FlightSnapshot {
   /// Altitude that counts as zero height, in the units of kind (meters).
   float reference_m{0.0f};
   bool has_reference{false};
+  /// The reference was worked out in the air from GPS altitude, as there was none from the ground: the landing gives
+  /// a better one.
+  bool reference_estimated{false};
   /// For GPS altitude, the receiver it comes from (PositionSample::geometric_source).
   uint8_t geometric_source{0};
   /// For pressure altitude, the barometer it comes from (PositionSample::pressure_source).
@@ -113,11 +116,12 @@ enum class FlightEvent : uint8_t {
 
 /// Finds takeoffs and landings from ground speed, and measures the flight between them. Height is measured from the
 /// mean altitude on the ground just before takeoff, with the same kind of altitude throughout the flight, which cancels
-/// QNH and geoid errors. Adding the field elevation gives the altitude a QNH altimeter shows. Pressure altitude is used
-/// when there is one: it matched the tug pilots' altimeters within 100 ft, where the relay's GPS read climbs up to 40%
-/// short. GPS altitude stands in without it, from one receiver for the whole flight. If the pressure altitude drops out
-/// in flight, the change in GPS altitude since the last pressure altitude stands in until it comes back: GPS reads
-/// climbs short, but a frozen height reads them far shorter.
+/// QNH and geoid errors. The pressure altitude on the landing roll replaces it if it is lower, and always for a flight
+/// that started in the air, whose reference is only estimated. Adding the field elevation gives the altitude a QNH
+/// altimeter shows. Pressure altitude is used when there is one: it matched the tug pilots' altimeters within 100 ft,
+/// where the relay's GPS read climbs up to 40% short. GPS altitude stands in without it, from one receiver for the
+/// whole flight. If the pressure altitude drops out in flight, the change in GPS altitude since the last pressure
+/// altitude stands in until it comes back: GPS reads climbs short, but a frozen height reads them far shorter.
 class FlightDetector {
  public:
   FlightDetector() = default;
@@ -132,6 +136,10 @@ class FlightDetector {
   }
 
   bool is_flying() const { return this->flying_; }
+  /// After FLIGHT_EVENT_LANDED: true if the heights are from the pressure altitude on the landing roll.
+  bool landing_reference_used() const { return this->landing_reference_used_; }
+  /// The elevation of the field the flight's heights are measured from, once it is known after landing.
+  void set_flight_field_elevation_ft(float elevation_ft) { this->flight_.field_elevation_ft = elevation_ft; }
   /// The flight in progress, or after FLIGHT_EVENT_LANDED the flight that has just ended.
   const FlightSnapshot &flight() const { return this->flight_; }
   /// When the launch happened on the monotonic clock, for working out its time when the clock is set later.
@@ -150,6 +158,7 @@ class FlightDetector {
 
  protected:
   void start_flight_(const PositionSample &sample);
+  void apply_landing_reference_(uint32_t now_ms);
   void track_flight_(const PositionSample &sample);
   bool altitude_for_(const PositionSample &sample, float &altitude_m) const;
   bool height_for_(const PositionSample &sample, float &height_ft);
@@ -183,6 +192,10 @@ class FlightDetector {
   float anchor_height_ft_{0.0f};
   float anchor_geometric_m_{0.0f};
   uint8_t anchor_source_{0};
+
+  // Pressure altitudes on the landing roll, below the landing speed
+  GroundAltitudes landing_pressure_;
+  bool landing_reference_used_{false};
 
   // Last three heights; a median rejects a single bad fix
   float heights_[3]{};

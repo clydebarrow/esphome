@@ -504,6 +504,7 @@ bool TowStore::save_flight(const FlightSnapshot &snapshot, const TowDetails &det
     root["kind"] = (uint8_t) snapshot.kind;
     root["reference"] = snapshot.reference_m;
     root["has_reference"] = snapshot.has_reference;
+    root["estimated"] = snapshot.reference_estimated;
     root["source"] = snapshot.geometric_source;
     root["pressure_source"] = snapshot.pressure_source;
     root["field"] = snapshot.field_elevation_ft;
@@ -535,6 +536,7 @@ bool TowStore::load_flight(FlightSnapshot &snapshot, TowDetails &details, time_t
     snapshot.kind = (AltitudeKind) (root["kind"] | (uint8_t) 0);
     snapshot.reference_m = root["reference"] | 0.0f;
     snapshot.has_reference = root["has_reference"] | false;
+    snapshot.reference_estimated = root["estimated"] | false;
     snapshot.geometric_source = root["source"] | (uint8_t) 0;
     snapshot.pressure_source = root["pressure_source"] | (uint8_t) 0;
     snapshot.field_elevation_ft = root["field"] | this->default_field_elevation_ft_;
