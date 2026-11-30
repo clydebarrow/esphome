@@ -1,0 +1,18 @@
+# glider-t5s3pro.yaml on the bench: also joins the bench networks, below the SkyEcho, with the API for logs and
+# ESPHome updates over Wi-Fi, and hears and sends FLARM on the ground. Never publish this build: it holds the networks'
+# passwords and the API key.
+substitutions:
+  flarm_on_ground: "true"
+
+packages:
+  tracker: !include glider-t5s3pro.yaml
+  bench_wifi:
+    wifi:
+      networks: !include ../../../my-devices/wifi-networks.yaml
+
+api:
+  reboot_timeout: 0s
+  encryption: !include ../../../my-devices/api-encryption.yaml
+
+ota:
+  - platform: esphome
