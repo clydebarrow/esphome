@@ -21,13 +21,14 @@ substitutions:
   # "true" to hear and send FLARM on the ground too, for bench tests
   flarm_on_ground: "false"
 
-# esphome#23531, which is stacked on esphome#23530. For now from the tps65185 worktree, which adds teardown() to both;
-# back to type: git, url: https://github.com/esphome/esphome, ref: clydebarrow/epaper-parallel-02 once pushed.
+# esphome#23531, which is stacked on esphome#23530
 external_components:
   - source:
-      type: local
-      path: ../../tps65185/esphome/components
+      type: git
+      url: https://github.com/esphome/esphome
+      ref: clydebarrow/epaper-parallel-02
     components: [epaper_parallel, tps65185]
+    refresh: 1d
 
 packages:
   radio: !include radio.yaml
@@ -397,9 +398,14 @@ display:
         it.filled_triangle(ax, 539, ax - 24, 495, ax + 24, 495, Color::BLACK);
         return;
       }
-      // Left: the traffic within RANGE_M, north up, with this glider at the center. Right: the tracker's status.
+      // Left: the traffic within RANGE_M, with this glider at the center: track up while moving, as a pilot sees it,
+      // north up when still, as the track means nothing then. Right: the tracker's status.
       static constexpr float RANGE_M = 5000.0f;
       const int cx = 270, cy = 270, radius = 250;
+      const auto &own_gps = id(gnss).get_data();
+      const bool plot_track_up = own_gps.has(gps::GPS_FIELD_COURSE) && own_gps.speed_kmh() > 10.0f;
+      const float plot_course = plot_track_up ? own_gps.course() * (float) M_PI / 180.0f : 0.0f;
+      const float course_sin = sinf(plot_course), course_cos = cosf(plot_course);
 
       for (int r = 0; r < 2; r++) {
         it.circle(cx, cy, radius - r, Color::BLACK);
@@ -407,7 +413,10 @@ display:
       }
       it.print(cx, cy + radius / 2 - 4, id(font_small), Color::BLACK, TextAlign::BOTTOM_CENTER, "2.5 km");
       it.print(cx, cy + radius - 4, id(font_small), Color::BLACK, TextAlign::BOTTOM_CENTER, "5 km");
-      it.print(cx, cy - radius + 4, id(font_small), Color::BLACK, TextAlign::TOP_CENTER, "N");
+      // North, on the inside of the outer ring
+      it.print(cx - (int) lroundf((radius - 16) * course_sin), cy - (int) lroundf((radius - 16) * course_cos),
+               id(font_small), Color::BLACK, TextAlign::CENTER, "N");
+      it.print(4, 4, id(font_small), Color::BLACK, plot_track_up ? "Track up" : "North up");
       it.filled_triangle(cx, cy - 14, cx - 10, cy + 10, cx + 10, cy + 10, Color::BLACK);
 
       skyecho::OwnshipT own;
@@ -429,8 +438,10 @@ display:
           count++;
           // Beyond the outer ring, on its edge
           const float scale = radius / std::max(RANGE_M, distance);
-          const int x = cx + (int) lroundf(east * scale);
-          const int y = cy - (int) lroundf(north * scale);
+          const float right = east * course_cos - north * course_sin;
+          const float ahead = north * course_cos + east * course_sin;
+          const int x = cx + (int) lroundf(right * scale);
+          const int y = cy - (int) lroundf(ahead * scale);
           it.filled_circle(x, y, 9, Color::BLACK);
           char name[16];
           char reg[flarm_receiver::FlarmReceiver::REGISTRATION_SIZE];
