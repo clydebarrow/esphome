@@ -16,3 +16,18 @@ api:
 
 ota:
   - platform: esphome
+
+# Powered off on USB, the board wakes every 2 s to look at the charger and sleeps again at once (on_boot in
+# glider-t5s3pro.yaml). Each wake would count as a failed boot, and the tenth would start safe mode, which never looks.
+# So the count is kept in RTC memory rather than flash, and a timer wake clears it.
+safe_mode:
+  id: safe_mode_ctl
+  storage: rtc
+
+esphome:
+  on_boot:
+    - priority: 860
+      then:
+        - lambda: |-
+            if (esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_TIMER)
+              id(safe_mode_ctl).clean_rtc();

@@ -7,8 +7,11 @@
 # - Joins the glider's SkyEcho over Wi-Fi for ADS-B traffic, merges it with FLARM, and streams the fix and the traffic
 #   in NMEA over Bluetooth LE to a flight app such as XCSoar (glider-tracker-traffic.yaml).
 # - The e-paper shows the traffic around the glider, north up, and the tracker's status.
-# - The button (IO1_2): a short press toggles the front light; a 3 s press on the bench makes a fake takeoff, or the
-#   landing of the fake flight.
+# - The button (IO1_2): a short press toggles the front light; holding it for 4 s powers off, with a countdown from
+#   1 s. The charger then disconnects the battery (ship mode) and the ESP32 sleeps. Holding PWR (the charger's QON)
+#   turns it on again: on battery it restores the power, and on USB the sleeping ESP32 wakes every 2 s to look at the
+#   charger, and starts once ship mode has ended. RST also starts it on USB. The front light flashes as it starts.
+# - BOOT: a 6 s press on the bench makes a fake takeoff, or the landing of the fake flight.
 #
 # The identity is set with SET or FLARM on the USB serial port, or from the tracker page (tracker_identity), and kept
 # through updates. The panel drivers (tps65185, epaper_parallel) come from esphome#23530 and esphome#23531. This build
@@ -18,14 +21,13 @@ substitutions:
   # "true" to hear and send FLARM on the ground too, for bench tests
   flarm_on_ground: "false"
 
-# esphome#23531, which is stacked on esphome#23530
+# esphome#23531, which is stacked on esphome#23530. For now from the tps65185 worktree, which adds teardown() to both;
+# back to type: git, url: https://github.com/esphome/esphome, ref: clydebarrow/epaper-parallel-02 once pushed.
 external_components:
   - source:
-      type: git
-      url: https://github.com/esphome/esphome
-      ref: clydebarrow/epaper-parallel-02
+      type: local
+      path: ../../tps65185/esphome/components
     components: [epaper_parallel, tps65185]
-    refresh: 1d
 
 packages:
   radio: !include radio.yaml
@@ -33,6 +35,32 @@ packages:
 
 esphome:
   name: glider-t5s3pro
+  on_boot:
+    # Reconnect the battery, in case the board was powered off on USB and then started with RST
+    # Powered off on USB: the timer wakes the ESP32 every 2 s, and it sleeps again until PWR ends ship mode. Any other
+    # start in ship mode (RST) ends it, so that the battery is connected again. Before the radio, display and Wi-Fi.
+    - priority: 850
+      then:
+        - lambda: |-
+            uint8_t reg = 0;
+            if (!id(charger_regs).read_byte(0x09, &reg) || (reg & 0x20) == 0)
+              return;
+            if (esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_TIMER) {
+              esp_sleep_enable_timer_wakeup(2000000);
+              esp_deep_sleep_start();
+            }
+            id(charger_regs).write_byte(0x09, reg & ~0x20);
+    # A brief flash of the front light shows the board has started
+    - priority: 200
+      then:
+        - light.turn_on:
+            id: front_light
+            brightness: 100%
+            transition_length: 0s
+        - delay: 300ms
+        - light.turn_off:
+            id: front_light
+            transition_length: 0s
 
 esp32:
   variant: esp32s3
@@ -121,10 +149,94 @@ binary_sensor:
         max_length: 1s
         then:
           - light.toggle: front_light
-      - min_length: 3s
-        max_length: 10s
+    on_press:
+      - script.execute: hold_to_power_off
+    on_release:
+      - if:
+          # Once off has been drawn, powering off goes on
+          condition:
+            lambda: return id(power_message) != 2;
+          then:
+            - script.stop: hold_to_power_off
+      - if:
+          condition:
+            lambda: return id(power_message) == 1;
+          then:
+            - lambda: id(power_message) = 0;
+            - component.update: screen
+  - platform: gpio
+    id: boot_button
+    pin:
+      number: GPIO0
+      inverted: true
+      mode: INPUT_PULLUP
+    on_click:
+      - min_length: 6s
+        max_length: 15s
         then:
           - lambda: id(tracker).fake_takeoff_or_landing();
+
+globals:
+  # The power message on the screen: 0 none, 1 the countdown while the button is held, 2 off
+  - id: power_message
+    type: int
+    initial_value: "0"
+  # The countdown's seconds left
+  - id: power_seconds
+    type: int
+    initial_value: "0"
+
+# The charger, for its BATFET_DIS bit (register 0x09, bit 5): ship mode, which disconnects the battery until QON
+i2c_device:
+  id: charger_regs
+  address: 0x6B
+
+# On battery the board has no power until PWR; on USB the timer wakes it to look at the charger (on_boot)
+deep_sleep:
+  id: sleep_ctl
+
+script:
+  - id: hold_to_power_off
+    mode: restart
+    then:
+      # A short press is for the front light, so the countdown starts after a second
+      - delay: 1s
+      - lambda: |-
+          id(power_message) = 1;
+          id(power_seconds) = 3;
+      - component.update: screen
+      - delay: 1s
+      - lambda: id(power_seconds) = 2;
+      - component.update: screen
+      - delay: 1s
+      - lambda: id(power_seconds) = 1;
+      - component.update: screen
+      - delay: 1s
+      - lambda: |-
+          ESP_LOGI("power", "Powering off");
+          id(power_message) = 2;
+      - light.turn_off:
+          id: front_light
+          transition_length: 0s
+      - component.update: screen
+      # On battery, ship mode cuts the power at once, so the off screen must be finished first
+      - wait_until:
+          condition:
+            lambda: return id(screen).is_idle();
+          timeout: 5s
+      - switch.turn_off: lora_gps_power
+      - lambda: |-
+          uint8_t reg = 0;
+          if (id(charger_regs).read_byte(0x09, &reg) && id(charger_regs).write_byte(0x09, reg | 0x20)) {
+            id(charger_regs).read_byte(0x09, &reg);
+            ESP_LOGI("power", "Charger register 0x09 now 0x%02X", reg);
+          } else {
+            ESP_LOGW("power", "The charger did not answer");
+          }
+      # On battery the power is already gone. On USB the timer wakes it to look for the end of ship mode.
+      - deep_sleep.enter:
+          id: sleep_ctl
+          sleep_duration: 2s
 
 sensor:
   - platform: bq27220
@@ -141,6 +253,8 @@ output:
     id: front_light_pwm
     pin: GPIO11
     frequency: 1000Hz
+    # Full brightness is more than needed and drains the battery
+    max_power: 50%
 
 light:
   - platform: monochromatic
@@ -239,6 +353,9 @@ font:
   - file: {type: gfonts, family: Roboto, weight: 500}
     id: font_small
     size: 22
+  - file: {type: gfonts, family: Roboto, weight: 700}
+    id: font_huge
+    size: 72
 
 display:
   - platform: epaper_parallel
@@ -254,10 +371,35 @@ display:
     rotation: 180
     update_interval: 5s
     lambda: |-
+      it.fill(Color::WHITE);
+      if (id(power_message) == 1) {
+        it.print(480, 140, id(font_big), Color::BLACK, TextAlign::TOP_CENTER, "Powering off in");
+        it.printf(480, 210, id(font_huge), Color::BLACK, TextAlign::TOP_CENTER, "%d s", id(power_seconds));
+        it.print(480, 320, id(font_medium), Color::BLACK, TextAlign::TOP_CENTER, "Keep holding the button,");
+        it.print(480, 360, id(font_medium), Color::BLACK, TextAlign::TOP_CENTER, "or let go to cancel");
+        return;
+      }
+      if (id(power_message) == 2) {
+        // PWR is on the bottom edge, below the screen, about 28 mm from its left edge, at 9.26 pixels per mm
+        const int ax = 259;
+        it.print(620, 60, id(font_huge), Color::BLACK, TextAlign::TOP_CENTER, "Off");
+        char name[flarm_receiver::FlarmReceiver::REGISTRATION_SIZE];
+        if (flarm_receiver::FlarmReceiver::australian_registration(id(flarm).get_own_address(), name)) {
+          it.print(620, 160, id(font_big), Color::BLACK, TextAlign::TOP_CENTER, name);
+        } else {
+          it.printf(620, 160, id(font_big), Color::BLACK, TextAlign::TOP_CENTER, "%06X",
+                    (unsigned) id(flarm).get_own_address());
+        }
+        it.print(ax, 330, id(font_medium), Color::BLACK, TextAlign::TOP_CENTER, "Hold PWR");
+        it.print(ax, 370, id(font_medium), Color::BLACK, TextAlign::TOP_CENTER, "to turn on");
+        // An arrow down to the button
+        it.filled_rectangle(ax - 5, 412, 11, 90, Color::BLACK);
+        it.filled_triangle(ax, 539, ax - 24, 495, ax + 24, 495, Color::BLACK);
+        return;
+      }
       // Left: the traffic within RANGE_M, north up, with this glider at the center. Right: the tracker's status.
       static constexpr float RANGE_M = 5000.0f;
       const int cx = 270, cy = 270, radius = 250;
-      it.fill(Color::WHITE);
 
       for (int r = 0; r < 2; r++) {
         it.circle(cx, cy, radius - r, Color::BLACK);
@@ -308,43 +450,113 @@ display:
       }
 
       it.line(560, 0, 560, 540, Color::BLACK);
-      const int left = 590;
-      int y = 20;
-      if (id(identity).is_flarm_only()) {
-        it.printf(left, y, id(font_big), Color::BLACK, "%s", id(identity).name());
-        it.print(left, y + 56, id(font_small), Color::BLACK, "FLARM only");
-      } else if (id(identity).is_set()) {
-        it.printf(left, y, id(font_big), Color::BLACK, "%s", id(identity).registration());
+      // Right: an alert while a target raises the alarm, else the tracker's status
+      const auto &threat = id(skyecho_hub).get_threat();
+      if (threat.valid && threat.assessment.alarm) {
+        static const char *const POINTS[8] = {"N", "NE", "E", "SE", "S", "SW", "W", "NW"};
+        it.filled_rectangle(561, 0, 399, 60, Color::BLACK);
+        it.print(760, 6, id(font_big), Color::WHITE, TextAlign::TOP_CENTER, "TRAFFIC");
+        // Track up while moving, as a pilot sees it; north up when still, as the track means nothing
+        const auto &g = id(gnss).get_data();
+        const bool track_up = g.has(gps::GPS_FIELD_COURSE) && g.speed_kmh() > 10.0f;
+        float bearing = atan2f(threat.east, threat.north) * 180.0f / (float) M_PI;
+        if (bearing < 0)
+          bearing += 360.0f;
+        const float angle = track_up ? bearing - g.course() : bearing;
+        const float a = angle * (float) M_PI / 180.0f;
+        const int ax = 760, ay = 210, r = 130;
+        for (int w = 0; w < 4; w++)
+          it.circle(ax, ay, r - w, Color::BLACK);
+        const int tx = ax + lroundf(r * 0.85f * sinf(a)), ty = ay - lroundf(r * 0.85f * cosf(a));
+        const int bx = ax - lroundf(r * 0.6f * sinf(a)), by = ay + lroundf(r * 0.6f * cosf(a));
+        // The arrow's shaft, nine pixels wide, and its head
+        for (int d = -4; d <= 4; d++) {
+          it.line(bx + d, by, tx + d, ty, Color::BLACK);
+          it.line(bx, by + d, tx, ty + d, Color::BLACK);
+        }
+        const float spread = 0.45f;
+        it.filled_triangle(tx, ty, ax + lroundf(r * 0.4f * sinf(a - spread)), ay - lroundf(r * 0.4f * cosf(a - spread)),
+                           ax + lroundf(r * 0.4f * sinf(a + spread)), ay - lroundf(r * 0.4f * cosf(a + spread)),
+                           Color::BLACK);
+        if (!track_up)
+          it.print(ax, ay - r + 6, id(font_small), Color::BLACK, TextAlign::TOP_CENTER, "N");
+        const float d = std::sqrt(threat.north * threat.north + threat.east * threat.east);
+        if (d < 1000) {
+          it.printf(760, 350, id(font_huge), Color::BLACK, TextAlign::TOP_CENTER, "%.0f m", d);
+        } else {
+          it.printf(760, 350, id(font_huge), Color::BLACK, TextAlign::TOP_CENTER, "%.1f km", d / 1000);
+        }
+        const int rel = (int) lroundf(threat.altitude / 0.3048f);
+        it.printf(760, 432, id(font_medium), Color::BLACK, TextAlign::TOP_CENTER, "%+d ft %s", rel,
+                  rel > 150 ? "above" : rel < -150 ? "below" : "level");
+        char name[16];
+        char reg[flarm_receiver::FlarmReceiver::REGISTRATION_SIZE];
+        if (threat.report.callsign[0] != '\0') {
+          snprintf(name, sizeof(name), "%s", threat.report.callsign);
+        } else if (flarm_receiver::FlarmReceiver::australian_registration(threat.report.address, reg)) {
+          snprintf(name, sizeof(name), "%s", reg);
+        } else {
+          snprintf(name, sizeof(name), "%06X", (unsigned) threat.report.address);
+        }
+        if (track_up) {
+          const int oclock = (int) lroundf(fmodf(angle + 720.0f, 360.0f) / 30.0f) % 12;
+          it.printf(760, 476, id(font_medium), Color::BLACK, TextAlign::TOP_CENTER, "%d o'clock  %s",
+                    oclock == 0 ? 12 : oclock, name);
+        } else {
+          it.printf(760, 476, id(font_medium), Color::BLACK, TextAlign::TOP_CENTER, "%s  %s",
+                    POINTS[(int) lroundf(bearing / 45.0f) % 8], name);
+        }
       } else {
-        it.print(left, y, id(font_big), Color::BLACK, "Not set up");
+        const int left = 590;
+        int y = 20;
+        if (id(identity).is_flarm_only()) {
+          it.printf(left, y, id(font_big), Color::BLACK, "%s", id(identity).name());
+          it.print(left, y + 56, id(font_small), Color::BLACK, "FLARM only");
+        } else if (id(identity).is_set()) {
+          it.printf(left, y, id(font_big), Color::BLACK, "%s", id(identity).registration());
+        } else {
+          it.print(left, y, id(font_big), Color::BLACK, "Not set up");
+        }
+        y += 90;
+        if (id(tracker).is_flying()) {
+          const uint32_t s = id(tracker).flight_seconds();
+          it.printf(left, y, id(font_medium), Color::BLACK, "Flying %u:%02u", unsigned(s / 3600),
+                    unsigned(s / 60 % 60));
+        } else {
+          it.print(left, y, id(font_medium), Color::BLACK, "Ground");
+        }
+        y += 50;
+        const auto &gps = id(gnss).get_data();
+        const bool fix = id(gnss).get_age(gps::GPS_FIELD_LOCATION) < 3000;
+        it.printf(left, y, id(font_medium), Color::BLACK, "GPS %s, %u sats", fix ? "fix" : "no fix",
+                  unsigned(gps.satellites));
+        y += 50;
+        it.printf(left, y, id(font_medium), Color::BLACK, "FLARM %s, traffic %u",
+                  id(flarm).is_receiving_flarm() ? "rx" : "-", count);
+        y += 50;
+        it.printf(left, y, id(font_medium), Color::BLACK, "BLE %s, SkyEcho %s", id(ble).is_connected() ? "app" : "-",
+                  id(skyecho_join).has_skyecho() ? "on" : "off");
+        y += 50;
+        it.printf(left, y, id(font_medium), Color::BLACK, "Queued %u", unsigned(id(tracker).queued()));
+        y += 50;
+        if (id(battery_level).has_state()) {
+          it.printf(left, y, id(font_medium), Color::BLACK, "Battery %.0f%%%s", id(battery_level).state,
+                    id(usb_power).state ? ", USB" : "");
+        } else if (id(usb_power).state) {
+          it.print(left, y, id(font_medium), Color::BLACK, "Battery USB");
+        }
+        if (id(gps_time).now().is_valid())
+          it.strftime(left, 490, id(font_small), Color::BLACK, "%H:%M UTC", id(gps_time).utcnow());
       }
-      y += 90;
-      if (id(tracker).is_flying()) {
-        const uint32_t s = id(tracker).flight_seconds();
-        it.printf(left, y, id(font_medium), Color::BLACK, "Flying %u:%02u", unsigned(s / 3600),
-                  unsigned(s / 60 % 60));
-      } else {
-        it.print(left, y, id(font_medium), Color::BLACK, "Ground");
-      }
-      y += 50;
-      const auto &gps = id(gnss).get_data();
-      const bool fix = id(gnss).get_age(gps::GPS_FIELD_LOCATION) < 3000;
-      it.printf(left, y, id(font_medium), Color::BLACK, "GPS %s, %u sats", fix ? "fix" : "no fix",
-                unsigned(gps.satellites));
-      y += 50;
-      it.printf(left, y, id(font_medium), Color::BLACK, "FLARM %s, traffic %u",
-                id(flarm).is_receiving_flarm() ? "rx" : "-", count);
-      y += 50;
-      it.printf(left, y, id(font_medium), Color::BLACK, "BLE %s, SkyEcho %s", id(ble).is_connected() ? "app" : "-",
-                id(skyecho_join).has_skyecho() ? "on" : "off");
-      y += 50;
-      it.printf(left, y, id(font_medium), Color::BLACK, "Queued %u", unsigned(id(tracker).queued()));
-      y += 50;
-      if (id(battery_level).has_state()) {
-        it.printf(left, y, id(font_medium), Color::BLACK, "Battery %.0f%%%s", id(battery_level).state,
-                  id(usb_power).state ? ", USB" : "");
-      } else if (id(usb_power).state) {
-        it.print(left, y, id(font_medium), Color::BLACK, "Battery USB");
-      }
-      if (id(gps_time).now().is_valid())
-        it.strftime(left, 490, id(font_small), Color::BLACK, "%H:%M UTC", id(gps_time).utcnow());
+
+interval:
+  # During an alert the screen follows the traffic every second, rather than every 5 s
+  - interval: 1s
+    then:
+      - if:
+          condition:
+            lambda: |-
+              const auto &threat = id(skyecho_hub).get_threat();
+              return threat.valid && threat.assessment.alarm;
+          then:
+            - component.update: screen
