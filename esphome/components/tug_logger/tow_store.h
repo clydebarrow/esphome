@@ -212,6 +212,8 @@ class TowStore {
   size_t failed_count();
   /// Puts the refused tows back in the queue, to be sent again. Returns how many.
   size_t resend_failed();
+  /// Deletes the refused tows. Returns how many.
+  size_t discard_failed();
 
  protected:
   std::string path_(const char *name) const;

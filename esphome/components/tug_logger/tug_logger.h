@@ -206,6 +206,8 @@ class TugLogger : public Component
   void mark_refuelled();
   /// Queues the refused tows again, and starts sending them.
   void resend_failed_tows();
+  /// Deletes the refused tows.
+  void discard_failed_tows();
 
   /// Stays up while the screen is in use on battery.
   void note_activity() { this->last_activity_ms_ = millis(); }

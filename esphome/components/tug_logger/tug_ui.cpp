@@ -41,6 +41,7 @@ static int32_t altitude_ft(const TowRecord &record) {
 }
 // How long the Refuelled button waits for its second press
 static constexpr uint8_t REFUEL_ARMED_TICKS = 5;
+static constexpr const char *DISCARD_REFUSED_TEXT = "Discard refused";
 // How long the Shut down button waits for its second press
 static constexpr uint8_t SHUTDOWN_ARMED_TICKS = 5;
 // How long the splash shows, from when the card has been read, and at most if it never is
@@ -289,6 +290,8 @@ void TugUi::refresh() {
   this->refresh_update_notice_();
   if (this->refuel_armed_ticks_ != 0 && --this->refuel_armed_ticks_ == 0)
     lv_label_set_text(this->w_.refuel_label, "Refuelled");
+  if (this->discard_refused_armed_ticks_ != 0 && --this->discard_refused_armed_ticks_ == 0)
+    lv_label_set_text(this->w_.discard_refused_label, DISCARD_REFUSED_TEXT);
   if (this->shutdown_armed_ticks_ != 0 && --this->shutdown_armed_ticks_ == 0)
     lv_label_set_text(this->w_.shutdown_label, "Shut down");
 }
@@ -705,6 +708,18 @@ void TugUi::resend_refused() {
   this->refresh_settings_();
 }
 
+void TugUi::discard_refused() {
+  if (this->discard_refused_armed_ticks_ == 0) {
+    this->discard_refused_armed_ticks_ = REFUEL_ARMED_TICKS;
+    lv_label_set_text(this->w_.discard_refused_label, "Confirm?");
+    return;
+  }
+  this->discard_refused_armed_ticks_ = 0;
+  lv_label_set_text(this->w_.discard_refused_label, DISCARD_REFUSED_TEXT);
+  this->logger_->discard_failed_tows();
+  this->refresh_settings_();
+}
+
 void TugUi::mark_refuelled() {
   if (this->refuel_armed_ticks_ == 0) {
     this->refuel_armed_ticks_ = REFUEL_ARMED_TICKS;
@@ -770,8 +785,10 @@ void TugUi::refresh_settings_() {
   info += Text("\nQueued %zu, refused %zu", this->logger_->queued_count(), refused).text;
   if (refused != 0) {
     lv_obj_remove_flag(this->w_.resend_button, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_remove_flag(this->w_.discard_refused_button, LV_OBJ_FLAG_HIDDEN);
   } else {
     lv_obj_add_flag(this->w_.resend_button, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(this->w_.discard_refused_button, LV_OBJ_FLAG_HIDDEN);
   }
   const std::string wifi = this->wifi_text_();
   info += "\n" + wifi;

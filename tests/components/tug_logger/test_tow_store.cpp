@@ -660,6 +660,15 @@ TEST_F(TowStoreTest, SendsEachFinishedFlightRecordOnceUnlessItGrows) {
   EXPECT_EQ(unsent[0].size, 14u);
 }
 
+TEST_F(TowStoreTest, DiscardsRefusedTows) {
+  write_all(this->file("tows-failed.jsonl"), "{\"a\":1}\n{\"b\":2}\n");
+  write_all(this->file("tows-pending.jsonl"), "{\"c\":3}\n");
+  EXPECT_EQ(this->store->discard_failed(), 2u);
+  EXPECT_EQ(this->store->failed_count(), 0u);
+  EXPECT_EQ(this->store->queued_count(), 1u);
+  EXPECT_EQ(this->store->discard_failed(), 0u);
+}
+
 TEST_F(TowStoreTest, SendsRefusedTowsAgain) {
   write_all(this->file("tows-failed.jsonl"), "{\"a\":1}\n{\"b\":2}\n");
   EXPECT_EQ(this->store->failed_count(), 2u);

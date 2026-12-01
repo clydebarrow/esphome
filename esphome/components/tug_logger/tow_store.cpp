@@ -824,6 +824,13 @@ size_t TowStore::resend_failed() {
   return count;
 }
 
+size_t TowStore::discard_failed() {
+  std::lock_guard<std::mutex> guard(this->lock_);
+  const size_t count = this->count_lines_(FAILED_FILE);
+  remove(this->path_(FAILED_FILE).c_str());
+  return count;
+}
+
 size_t TowStore::failed_count() {
   std::lock_guard<std::mutex> guard(this->lock_);
   return this->count_lines_(FAILED_FILE);

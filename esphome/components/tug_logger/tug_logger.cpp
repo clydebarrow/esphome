@@ -275,6 +275,14 @@ void TugLogger::discard(const TowRecord &record) {
   }
 }
 
+void TugLogger::discard_failed_tows() {
+  if (!this->store_ready_)
+    return;
+  const size_t count = this->store_.discard_failed();
+  ESP_LOGI(TAG, "%zu refused tows discarded", count);
+  this->failed_ = this->store_.failed_count();
+}
+
 void TugLogger::resend_failed_tows() {
   if (!this->store_ready_)
     return;

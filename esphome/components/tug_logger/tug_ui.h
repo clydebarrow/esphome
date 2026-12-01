@@ -71,6 +71,8 @@ struct TugUiWidgets {
   lv_obj_t *wifi_forget_button;
   lv_obj_t *firmware_label;
   lv_obj_t *resend_button;
+  lv_obj_t *discard_refused_button;
+  lv_obj_t *discard_refused_label;
   lv_obj_t *tow_height;
   lv_obj_t *picker_keyboard;
   lv_obj_t *theme_label;
@@ -122,6 +124,8 @@ class TugUi {
   void mark_refuelled();
   /// Sends the refused tows again.
   void resend_refused();
+  /// Asks for a second press before the refused tows are deleted.
+  void discard_refused();
   /// True on the second press in time: the board's configuration then shuts down.
   bool confirm_shutdown();
   /// Called as the picker's text changes.
@@ -175,6 +179,7 @@ class TugUi {
   uint32_t tow_id_{0};
   bool discard_armed_{false};
   uint8_t refuel_armed_ticks_{0};
+  uint8_t discard_refused_armed_ticks_{0};
   uint8_t shutdown_armed_ticks_{0};
   // Counts down while the splash shows; it stays up longer until the card has been read
   uint8_t splash_ticks_;

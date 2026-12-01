@@ -61,6 +61,8 @@ esphome:
             w.wifi_forget_button = id(wifi_forget_button);
             w.firmware_label = id(firmware_label);
             w.resend_button = id(resend_button);
+            w.discard_refused_button = id(discard_refused_button);
+            w.discard_refused_label = id(discard_refused_label);
             w.tow_height = id(tow_height);
             w.picker_keyboard = id(picker_keyboard)->obj;
             w.theme_label = id(theme_label);
@@ -581,14 +583,25 @@ lvgl:
         - button:
             id: resend_button
             styles: action_button
-            align: bottom_mid
+            align: bottom_left
             y: "${(-300 * scale) | round | int}"
-            width: 100%
+            width: "${(370 * scale) | round | int}"
             hidden: true
             on_click:
               - lambda: id(ui).resend_refused();
             widgets:
-              - label: {align: center, text: Send refused tows again}
+              - label: {align: center, text: Send refused again}
+        - button:
+            id: discard_refused_button
+            styles: action_button
+            align: bottom_right
+            y: "${(-300 * scale) | round | int}"
+            width: "${(370 * scale) | round | int}"
+            hidden: true
+            on_click:
+              - lambda: id(ui).discard_refused();
+            widgets:
+              - label: {id: discard_refused_label, align: center, text: Discard refused}
         - button:
             styles: action_button
             align: bottom_left
