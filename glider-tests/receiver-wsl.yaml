@@ -114,7 +114,9 @@ esphome:
           // The copy's address keys the timer, so each packet has its own.
           auto send_spread = [](packet_interface::PacketInterface *top, const uint8_t *data, size_t len) {
             auto copy = std::make_shared<std::vector<uint8_t>>(data, data + len);
-            App.scheduler.set_timeout(copy.get(), random_uint32() % 1000, [top, copy]() {
+            const uint32_t delay_ms = random_uint32() % 1000;
+            ESP_LOGD("receiver", "Answer of %zu bytes in %" PRIu32 " ms", len, delay_ms);
+            App.scheduler.set_timeout(copy.get(), delay_ms, [top, copy]() {
               top->send_to_interface(packet_interface::PacketBuffer(copy->data(), copy->size()), {});
             });
             return true;
