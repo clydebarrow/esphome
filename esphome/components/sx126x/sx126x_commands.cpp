@@ -213,6 +213,13 @@ void SX126xCommands::encode_packet_params(const RadioProfile &profile, AppliedPr
   }
 }
 
+void SX126xCommands::set_frequency(uint32_t frequency) {
+  uint8_t buf[4];
+  const uint64_t freq = ((uint64_t) frequency << 25) / XTAL_FREQ;
+  put_be32(buf, static_cast<uint32_t>(freq));
+  this->write_opcode_(RADIO_SET_RFFREQUENCY, buf, 4);
+}
+
 void SX126xCommands::set_packet_length(AppliedProfile &applied, uint8_t length) {
   applied.packet_params[applied.modulation == PACKET_TYPE_LORA ? 3 : 6] = length;
   this->write_opcode_(RADIO_SET_PACKETPARAMS, applied.packet_params.data(), applied.packet_params_size);
@@ -287,13 +294,6 @@ void SX126xCommands::sleep(bool cold) {
   this->write_opcode_(RADIO_SET_SLEEP, &mode, 1);
 }
 
-void SX126xCommands::set_frequency(uint32_t frequency) {
-  uint8_t buf[4];
-  const uint64_t freq = ((uint64_t) frequency << 25) / XTAL_FREQ;
-  put_be32(buf, static_cast<uint32_t>(freq));
-  this->write_opcode_(RADIO_SET_RFFREQUENCY, buf, 4);
-}
-
 void SX126xCommands::standby(SX126xStandbyMode mode) {
   const uint8_t value = mode;
   this->write_opcode_(RADIO_SET_STANDBY, &value, 1);
@@ -324,7 +324,8 @@ void SX126xCommands::write_fifo(const uint8_t *data, size_t size) {
   this->spi_device_.write(header, {data, size});
 }
 
-void SX126xCommands::read_packet(uint8_t modulation, std::vector<uint8_t> &packet, float &rssi, float &snr) {
+void SX126xCommands::read_packet(uint8_t modulation, std::span<uint8_t, SX126X_MAX_PACKET_SIZE> packet, uint8_t &length,
+                                 float &rssi, float &snr) {
   uint8_t data[3]{};
   this->read_opcode_(RADIO_GET_PACKETSTATUS, data, 3);
   rssi = (modulation == PACKET_TYPE_LORA ? data[0] : data[2]) / -2.0f;
@@ -334,9 +335,9 @@ void SX126xCommands::read_packet(uint8_t modulation, std::vector<uint8_t> &packe
   if (!this->spi_device_.ok()) {
     return;  // The length and offset were not read.
   }
-  packet.resize(data[0]);
+  length = data[0];
   const uint8_t header[] = {RADIO_READ_BUFFER, data[1], 0};
-  this->spi_device_.read(header, packet);
+  this->spi_device_.read(header, packet.first(length));
 }
 
 }  // namespace esphome::sx126x

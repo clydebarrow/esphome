@@ -21,6 +21,9 @@ import esphome.config_validation as cv
 from esphome.const import CONF_ID, CONF_PASSWORD, CONF_PRIORITY, CONF_SSID
 from esphome.types import ConfigType
 
+# A whole command line, as receiver_identity.cpp reads it (MAX_LINE)
+CONSOLE_RX_BUFFER_SIZE = 256
+
 CODEOWNERS = ["@clydebarrow"]
 DEPENDENCIES = ["logger", "wifi_networks"]
 AUTO_LOAD = ["json"]
@@ -106,7 +109,7 @@ CONFIG_SCHEMA = cv.All(
 async def to_code(config: ConfigType) -> None:
     # The commands are read from the logger's port; on USB Serial/JTAG the driver's receive buffer is otherwise 65
     # bytes, which a WIFI ADD line overruns
-    request_console()
+    request_console(CONSOLE_RX_BUFFER_SIZE)
     var = cg.new_Pvariable(config[CONF_ID])
     await cg.register_component(var, config)
     cg.add(var.set_wifi_networks(await cg.get_variable(config[CONF_WIFI_NETWORKS_ID])))

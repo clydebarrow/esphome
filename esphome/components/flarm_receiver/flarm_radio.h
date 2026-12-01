@@ -1,5 +1,6 @@
 #pragma once
 
+#include <span>
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -24,7 +25,7 @@ static constexpr uint32_t LEGACY_DEVIATION = 50000;
 /// Where a radio's received frames go
 class FrameSink {
  public:
-  virtual void on_frame(const std::vector<uint8_t> &frame, float rssi) = 0;
+  virtual void on_frame(std::span<const uint8_t> frame, float rssi) = 0;
 };
 
 /**
@@ -78,7 +79,7 @@ class SX126xFlarmRadio : public FlarmRadio, public sx126x::SX126xListener {
   bool transmit(const uint8_t *data, size_t len) override {
     return this->radio_->transmit_packet(data, len) == sx126x::SX126xError::SX126X_ERROR_NONE;
   }
-  void on_packet(const std::vector<uint8_t> &packet, float rssi, float snr) override {
+  void on_packet(std::span<const uint8_t> packet, float rssi, float snr) override {
     this->sink_->on_frame(packet, rssi);
   }
 
@@ -127,7 +128,7 @@ class SX127xFlarmRadio : public FlarmRadio, public sx127x::SX127xListener {
   bool transmit(const uint8_t *data, size_t len) override {
     return this->radio_->transmit_packet(data, len) == sx127x::SX127xError::SX127X_ERROR_NONE;
   }
-  void on_packet(const std::vector<uint8_t> &packet, float rssi, float snr) override {
+  void on_packet(std::span<const uint8_t> packet, float rssi, float snr) override {
     this->sink_->on_frame(packet, rssi);
   }
 

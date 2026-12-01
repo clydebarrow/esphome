@@ -12,12 +12,6 @@ static std::vector<uint8_t> set_frequency_command() {
   return {RADIO_SET_RFFREQUENCY, FREQUENCY_WORD[0], FREQUENCY_WORD[1], FREQUENCY_WORD[2], FREQUENCY_WORD[3]};
 }
 
-class RetuneTransmitListener : public SX126xTransmitListener {
- public:
-  void on_transmit_complete(SX126xError result) override { this->results.push_back(result); }
-  std::vector<SX126xError> results;
-};
-
 class SX126xRetune : public ::testing::TestWithParam<bool> {};
 
 TEST_P(SX126xRetune, MovesFrequencyWithoutConfiguringAgain) {
@@ -52,11 +46,32 @@ TEST_P(SX126xRetune, LaterConfigurationKeepsTheFrequency) {
   EXPECT_NE(std::find(hw.transactions.begin(), hw.transactions.end(), set_frequency_command()), hw.transactions.end());
 }
 
+TEST_P(SX126xRetune, DeliversAReceivedPacketThenReceivesOrSleeps) {
+  const bool rx = GetParam();
+  RadioHardware hw;
+  PacketListener listener;
+  hw.configure(true, rx);
+  hw.radio.register_listener(&listener);
+  hw.irq = IRQ_RX_DONE;
+  hw.clear_trace();
+  hw.radio.retune(FREQUENCY);
+  // A radio that sleeps holds the packet in standby
+  for (const auto &command : hw.transactions) {
+    EXPECT_NE(command[0], RADIO_SET_SLEEP);
+  }
+  hw.radio.loop();
+  EXPECT_EQ(listener.packets, std::vector<std::vector<uint8_t>>{hw.packet});
+  EXPECT_EQ(hw.receiving, rx);
+  if (!rx) {
+    EXPECT_EQ(hw.transactions.back()[0], RADIO_SET_SLEEP);
+  }
+}
+
 INSTANTIATE_TEST_SUITE_P(ReceiveOrSleep, SX126xRetune, ::testing::Bool());
 
 TEST(SX126xRetune, IgnoredWhileSending) {
   RadioHardware hw;
-  RetuneTransmitListener listener;
+  TransmitListener listener;
   hw.configure(true, true);
   hw.auto_complete = false;
   ASSERT_EQ(hw.radio.start_transmit_async(&listener, hw.packet, 1234), SX126xError::SX126X_ERROR_NONE);
@@ -64,6 +79,10 @@ TEST(SX126xRetune, IgnoredWhileSending) {
   hw.radio.retune(FREQUENCY);
   EXPECT_TRUE(hw.transactions.empty());
   EXPECT_TRUE(hw.radio.is_transmitting());
+  // Not kept for the next configuration either
+  ASSERT_TRUE(hw.radio.cancel_transmit_async(&listener));
+  hw.radio.configure();
+  EXPECT_EQ(std::find(hw.transactions.begin(), hw.transactions.end(), set_frequency_command()), hw.transactions.end());
 }
 
 TEST(SX126xRetune, AbandonsAPacketBegunOnTheOldFrequency) {
@@ -75,15 +94,15 @@ TEST(SX126xRetune, AbandonsAPacketBegunOnTheOldFrequency) {
   EXPECT_FALSE(hw.radio.is_receiving());
 }
 
-TEST(SX126xRetune, KeepsAReceivedPacketForTheLoop) {
+TEST(SX126xRetune, ARadioThatSleepsClearsAFailedPacket) {
   RadioHardware hw;
-  PacketListener listener;
-  hw.configure(true, true);
-  hw.radio.register_listener(&listener);
-  hw.irq = IRQ_RX_DONE;
+  hw.configure(true, false);
+  hw.irq = IRQ_RX_DONE | IRQ_CRC_ERROR;
   hw.radio.retune(FREQUENCY);
+  EXPECT_EQ(hw.irq, 0);
+  hw.clear_trace();
   hw.radio.loop();
-  EXPECT_EQ(listener.packets, std::vector<std::vector<uint8_t>>{hw.packet});
+  EXPECT_TRUE(hw.transactions.empty());
 }
 
 TEST(SX126xRetune, FailureWarnsAndTheRetryUsesTheNewFrequency) {
@@ -107,23 +126,6 @@ TEST(SX126xRetune, IgnoresAFrequencyOutOfRange) {
   hw.radio.retune(1024000000);
   hw.radio.retune(136000000);
   EXPECT_TRUE(hw.transactions.empty());
-}
-
-TEST(SX126xRetune, ARadioThatSleepsDeliversAReceivedPacketAndSleepsAgain) {
-  RadioHardware hw;
-  PacketListener listener;
-  hw.configure(true, false);
-  hw.radio.register_listener(&listener);
-  hw.irq = IRQ_RX_DONE;
-  hw.clear_trace();
-  hw.radio.retune(FREQUENCY);
-  // Held in standby, not put to sleep with the packet still in it
-  for (const auto &command : hw.transactions) {
-    EXPECT_NE(command[0], RADIO_SET_SLEEP);
-  }
-  hw.radio.loop();
-  EXPECT_EQ(listener.packets, std::vector<std::vector<uint8_t>>{hw.packet});
-  EXPECT_EQ(hw.transactions.back()[0], RADIO_SET_SLEEP);
 }
 
 TEST(SX126xRetune, IgnoredBeforeSetup) {

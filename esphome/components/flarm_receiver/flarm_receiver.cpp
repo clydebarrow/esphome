@@ -559,7 +559,7 @@ void FlarmReceiver::parse_sentence_(char *line, size_t len) {
   }
 }
 
-void FlarmReceiver::on_frame(const std::vector<uint8_t> &frame, float rssi) {
+void FlarmReceiver::on_frame(std::span<const uint8_t> frame, float rssi) {
   // A shared radio's LoRa packets are for the LoRa link
   if (this->shared_ && !this->fsk_active_)
     return;

@@ -49,7 +49,7 @@ class FlarmReceiver : public Component,
   void loop() override;
   void dump_config() override;
 
-  void on_frame(const std::vector<uint8_t> &frame, float rssi) override;
+  void on_frame(std::span<const uint8_t> frame, float rssi) override;
 #ifdef USE_FLARM_RECEIVER_GPS
   /// From a gps component, in place of the GPS UART
   void on_update(const gps::GPSData &data) override;

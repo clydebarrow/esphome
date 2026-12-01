@@ -31,6 +31,9 @@ from esphome.core import CORE
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 
+# A whole command line, as tracker_identity.cpp reads it (MAX_LINE)
+CONSOLE_RX_BUFFER_SIZE = 160
+
 CODEOWNERS = ["@clydebarrow"]
 DEPENDENCIES = ["logger", "packet_interface"]
 DOMAIN = "tracker_identity"
@@ -134,7 +137,7 @@ async def to_code(config: ConfigType) -> None:
     else:
         # The identity is read from the logger's port; on USB Serial/JTAG the driver's receive buffer is otherwise
         # 65 bytes, which a SET line overruns
-        request_console()
+        request_console(CONSOLE_RX_BUFFER_SIZE)
     var = cg.new_Pvariable(config[CONF_ID])
     await cg.register_component(var, config)
     cg.add(var.set_addressing(await cg.get_variable(config[CONF_ADDRESSING_ID])))
