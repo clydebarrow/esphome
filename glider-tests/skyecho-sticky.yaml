@@ -6,7 +6,9 @@
 # - Right: the status, or while a target raises the threat alarm, an arrow to it with its distance and height.
 # - A short press of OK, or the List button, shows a list of the nearest 10 of all the traffic received, unfiltered;
 #   another press, Back, a threat alarm, or 20 s goes back.
-# - Holding OK for 3 s powers off: on battery the power hold is released; on USB it sleeps until OK is pressed.
+# - Holding OK for 3 s powers off: the power latch is cleared, which cuts the power on battery; on USB it sleeps until
+#   OK is pressed. Losing USB power on the ground powers off after 15 s unless the screen is touched or a button is
+#   pressed. A low battery powers off. OK, or plugging in USB, powers on.
 #
 # LVGL draws the screen. The traffic is worked out each second and the widgets set whether or not the panel is still
 # refreshing; the panel shows the newest state at its next refresh (update_when_display_idle).
@@ -83,7 +85,8 @@ time:
   - platform: skyecho
     id: skyecho_time
 
-# The power latch: held on from the start; released to power off on battery
+# The power latch (a D flip-flop): PWR_HOLD is D and a rising edge of PWR_LOCK clocks it. Set at the start; cleared
+# to power off. USB keeps the 3.3 V supply on whatever the latch holds.
 switch:
   - platform: gpio
     id: pwr_lock
@@ -131,12 +134,38 @@ spi:
 sensor:
   - platform: bq27220
     i2c_id: bus_sensor
-    update_interval: 30s
+    update_interval: 10s
     battery_level:
       id: battery_level
       name: Battery level
+    voltage:
+      id: battery_voltage
+      on_value:
+        - script.execute: low_battery_check
+  # USB VBUS through a 5.1k/5.1k divider: about 2.5 V on USB
+  - platform: adc
+    id: usb_volts
+    pin: GPIO9
+    attenuation: 12db
+    update_interval: 1s
 
 globals:
+  # When the SkyEcho last gave a ground speed of 30 kt or more, as millis(); 0 for never
+  - id: flying_ms
+    type: uint32_t
+    initial_value: "0"
+  # USB power has been seen since the start, so that losing it means something
+  - id: usb_seen
+    type: bool
+    initial_value: "false"
+  # Battery readings in a row below the cutoff
+  - id: low_readings
+    type: int
+    initial_value: "0"
+  # Seconds left on the USB power lost countdown
+  - id: usb_lost_seconds
+    type: int
+    initial_value: "0"
   # The plot's range: 2, 5 or 10 nm
   - id: range_index
     type: int
@@ -159,6 +188,27 @@ globals:
     type: std::vector<lv_obj_t *>
 
 binary_sensor:
+  - platform: analog_threshold
+    id: usb_power
+    sensor_id: usb_volts
+    threshold:
+      upper: 1.8
+      lower: 1.2
+    on_press:
+      - lambda: |-
+          id(usb_seen) = true;
+          ESP_LOGI("power", "On USB power");
+      - script.execute: cancel_usb_lost
+    on_release:
+      - logger.log: "On battery"
+      # In flight it keeps going on its battery
+      - if:
+          condition:
+            lambda: |-
+              const bool flying = id(flying_ms) != 0 && millis() - id(flying_ms) < 300000;
+              return id(usb_seen) && !flying && !id(powering_off);
+          then:
+            - script.execute: usb_lost
   - platform: gpio
     id: button_up
     pin:
@@ -167,6 +217,7 @@ binary_sensor:
       mode:
         input: true
     on_press:
+      - script.execute: cancel_usb_lost
       - script.execute:
           id: change_range
           step: -1
@@ -178,6 +229,7 @@ binary_sensor:
       mode:
         input: true
     on_press:
+      - script.execute: cancel_usb_lost
       - script.execute:
           id: change_range
           step: 1
@@ -190,6 +242,7 @@ binary_sensor:
         input: true
       allow_other_uses: true
     on_press:
+      - script.execute: cancel_usb_lost
       - script.execute: hold_to_power_off
     # A short press: the traffic list, or back from it
     on_click:
@@ -260,10 +313,77 @@ script:
       - delay: 1s
       - lvgl.label.update: {id: power_big, text: "1 s"}
       - delay: 1s
+      - script.execute:
+          id: power_off
+          title: ""
+  # Losing USB power on the ground: a countdown, cancelled by a touch, a button or USB coming back
+  - id: usb_lost
+    mode: single
+    then:
+      - script.stop: list_timeout
+      - lambda: |-
+          ESP_LOGI("power", "USB power lost on the ground: powering off in 15 s");
+          id(usb_lost_seconds) = 15;
+      - lvgl.page.show: power_page
+      - lvgl.label.update: {id: power_title, text: "USB power lost"}
+      - lvgl.label.update: {id: power_note, text: "Touch the screen or press a button to stay on"}
+      - while:
+          condition:
+            lambda: return id(usb_lost_seconds) > 0;
+          then:
+            - lvgl.label.update:
+                id: power_big
+                text: !lambda return str_sprintf("%d s", id(usb_lost_seconds));
+            - delay: 1s
+            - lambda: id(usb_lost_seconds)--;
+      - script.execute:
+          id: power_off
+          title: ""
+  - id: cancel_usb_lost
+    then:
+      - if:
+          condition:
+            and:
+              - script.is_running: usb_lost
+              - lambda: return !id(powering_off);
+          then:
+            - script.stop: usb_lost
+            - logger.log: "Power-off cancelled"
+            - script.execute: show_main
+  # Below the cutoff for 3 readings in a row, on battery
+  - id: low_battery_check
+    then:
+      - lambda: |-
+          const float volts = id(battery_voltage).state;
+          if (!std::isnan(volts) && volts < 3.30f && !id(usb_power).state) {
+            id(low_readings)++;
+          } else {
+            id(low_readings) = 0;
+          }
+      - if:
+          condition:
+            lambda: return id(low_readings) >= 3 && !id(powering_off);
+          then:
+            - logger.log: "Battery low"
+            - script.stop: usb_lost
+            - script.stop: hold_to_power_off
+            - script.execute:
+                id: power_off
+                title: "Battery low"
+  # Draws the off screen, then clears the power latch
+  - id: power_off
+    mode: single
+    parameters:
+      title: string
+    then:
       - lambda: |-
           ESP_LOGI("power", "Powering off");
           id(powering_off) = true;
-      - lvgl.label.update: {id: power_title, text: ""}
+      - script.stop: list_timeout
+      - lvgl.page.show: power_page
+      - lvgl.label.update:
+          id: power_title
+          text: !lambda return title;
       - lvgl.label.update: {id: power_big, text: "Off"}
       - lvgl.label.update: {id: power_note, text: "Press OK to turn on"}
       # The off screen must reach the panel before the power goes: LVGL hands it over once the panel is idle
@@ -277,7 +397,11 @@ script:
           condition:
             lambda: return !id(screen).is_updating();
           timeout: 5s
+      # D low, then a rising edge on the clock: on battery the power goes at once
       - switch.turn_off: pwr_hold
+      - switch.turn_off: pwr_lock
+      - delay: 5ms
+      - switch.turn_on: pwr_lock
       - delay: 500ms
       # Still running, so on USB: sleep once OK is let go, or it would wake at once
       - wait_until:
@@ -311,6 +435,9 @@ script:
           // The SkyEcho's own position: it has the GPS
           skyecho::OwnshipT own;
           const bool placed = id(skyecho_hub).get_traffic_ownship(&own);
+          // 30 kt, in m/s
+          if (placed && own.report.isGroundSpeedValid && own.report.groundSpeed >= 15.4f)
+            id(flying_ms) = millis();
           // Track up while moving, as a pilot sees it; north up when still, as the track means nothing then
           const bool track_up = placed && own.report.isTrackValid && own.report.isGroundSpeedValid &&
                                 own.report.groundSpeed * 3.6f > 10.0f;
@@ -573,6 +700,8 @@ touchscreen:
       x_max: 800
       y_min: 0
       y_max: 480
+    on_touch:
+      - script.execute: cancel_usb_lost
 
 font:
   - file: {type: gfonts, family: Roboto, weight: 700}
