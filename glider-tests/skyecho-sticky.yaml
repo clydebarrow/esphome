@@ -8,7 +8,8 @@
 #   another press, Back, a threat alarm, or 20 s goes back.
 # - Holding OK for 3 s powers off: the power latch is cleared, which cuts the power on battery; on USB it sleeps until
 #   OK is pressed. Losing USB power on the ground powers off after 15 s unless the screen is touched or a button is
-#   pressed. A low battery powers off. OK, or plugging in USB, powers on.
+#   pressed. A low battery powers off. Holding OK for a second, or plugging in USB, powers on: the board holds its own
+#   power only once the firmware has started.
 #
 # LVGL draws the screen. The traffic is worked out each second and the widgets set whether or not the panel is still
 # refreshing; the panel shows the newest state at its next refresh (update_when_display_idle).
@@ -88,12 +89,14 @@ time:
 # The power latch (a D flip-flop): PWR_HOLD is D and a rising edge of PWR_LOCK clocks it. Set at the start; cleared
 # to power off. USB keeps the 3.3 V supply on whatever the latch holds.
 switch:
+  # Starts low, as a saved state could leave nothing to make a rising edge
   - platform: gpio
     id: pwr_lock
     setup_priority: 1002
     pin:
       number: GPIO46
       ignore_strapping_warning: true
+    restore_mode: ALWAYS_OFF
   - platform: gpio
     id: pwr_hold
     setup_priority: 1001
@@ -101,9 +104,11 @@ switch:
       number: GPIO45
       ignore_strapping_warning: true
     restore_mode: ALWAYS_ON
+    # D high, then a rising edge on the clock sets the latch
     on_turn_on:
+      - switch.turn_off: pwr_lock
       - delay: 5ms
-      - switch.toggle: pwr_lock
+      - switch.turn_on: pwr_lock
   # Battery charging enable, active low
   - platform: gpio
     id: bat_chg_en
@@ -385,7 +390,8 @@ script:
           id: power_title
           text: !lambda return title;
       - lvgl.label.update: {id: power_big, text: "Off"}
-      - lvgl.label.update: {id: power_note, text: "Press OK to turn on"}
+      - lvgl.widget.show: [power_name, power_ok_label]
+      - lvgl.label.update: {id: power_note, text: "Hold the OK button to turn on"}
       # The off screen must reach the panel before the power goes: LVGL hands it over once the panel is idle
       - delay: 500ms
       - wait_until:
@@ -916,7 +922,12 @@ lvgl:
       bg_color: white
       bg_opa: cover
       scrollable: false
+      pad_all: 0
       widgets:
+        # Only on the off screen: the title, and "OK" below the OK button, on the top edge about 8 mm from the screen's
+        # left corner
+        - label: {id: power_ok_label, align: top_mid, x: -326, y: 8, text_font: font_big, text: "OK", hidden: true}
+        - label: {id: power_name, align: top_mid, y: 40, text_font: font_big, text: "SkyEcho Display", hidden: true}
         - label: {id: power_title, align: top_mid, y: 110, text_font: font_big, text: ""}
         - label: {id: power_big, align: top_mid, y: 170, text_font: font_huge, text: ""}
         - label: {id: power_note, align: top_mid, y: 270, text: ""}
