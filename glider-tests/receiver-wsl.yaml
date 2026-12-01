@@ -4,7 +4,8 @@
 #   made in the dashboard (fetch_devices); each gets a slot in the gliders or tugs pool.
 # - Posts each flight summary from a known glider to the flight-upload Worker, and acknowledges it to the glider once
 #   the Worker has answered (see receiver_upload.h). A glider's takeoff report, sent as it takes off, is posted and
-#   acknowledged the same way, so the dashboard shows the flight in progress.
+#   acknowledged the same way, so the dashboard shows the flight in progress. Acknowledgements and answers to tugs go
+#   after up to 1 s at random, as another receiver may answer too.
 # - Posts the positions of known gliders to the Worker every 3 s, for the live map.
 # - Posts its status every minute (receiver/status): its Wi-Fi network and signal, uptime, build, noise floor and
 #   the LoRa packets it heard in the last hour, for the Admin page.
@@ -109,17 +110,24 @@ esphome:
               id(upload_tow).execute();
             }
           };
-          auto ack_on = [](packet_interface::PacketInterface *top) {
-            return [top](uint32_t takeoff, uint8_t type) {
+          // Sent after up to 1 s at random, so that two receivers that heard the same packet don't answer together.
+          // The copy's address keys the timer, so each packet has its own.
+          auto send_spread = [](packet_interface::PacketInterface *top, const uint8_t *data, size_t len) {
+            auto copy = std::make_shared<std::vector<uint8_t>>(data, data + len);
+            App.scheduler.set_timeout(copy.get(), random_uint32() % 1000, [top, copy]() {
+              top->send_to_interface(packet_interface::PacketBuffer(copy->data(), copy->size()), {});
+            });
+            return true;
+          };
+          auto ack_on = [send_spread](packet_interface::PacketInterface *top) {
+            return [top, send_spread](uint32_t takeoff, uint8_t type) {
               uint8_t out[glider::Ack::SIZE];
               glider::Ack{takeoff, type}.encode(out);
-              return top->send_to_interface(packet_interface::PacketBuffer(out, sizeof(out)), {});
+              return send_spread(top, out, sizeof(out));
             };
           };
-          auto send_on = [](packet_interface::PacketInterface *top) {
-            return [top](const uint8_t *data, size_t len) {
-              return top->send_to_interface(packet_interface::PacketBuffer(data, len), {});
-            };
+          auto send_on = [send_spread](packet_interface::PacketInterface *top) {
+            return [top, send_spread](const uint8_t *data, size_t len) { return send_spread(top, data, len); };
           };
 
           // The pools' slots, which the Worker's device list fills (fetch_devices)
