@@ -2,6 +2,7 @@
 
 #ifdef USE_ESP32
 
+#include <span>
 #include <esp_app_desc.h>
 #include <esp_crt_bundle.h>
 #include <esp_http_client.h>
@@ -39,13 +40,13 @@ static constexpr size_t SIGNATURE_SIZE = 8 + 2 * SHA256_SIZE;
 static constexpr size_t MAX_ANSWER = 512;
 static TaskHandle_t uploader_handle = nullptr;
 
-static bool hmac(const std::string &key, const std::string &body, uint8_t *mac) {
+static bool hmac(const std::string &key, std::span<const char> body, uint8_t *mac) {
   return mbedtls_md_hmac(mbedtls_md_info_from_type(MBEDTLS_MD_SHA256), reinterpret_cast<const uint8_t *>(key.data()),
                          key.size(), reinterpret_cast<const uint8_t *>(body.data()), body.size(), mac) == 0;
 }
 
 // "sha256=" and the HMAC-SHA256 of the body in hex, as the server checks in X-Signature
-static bool sign(const std::string &key, const std::string &body, char *signature) {
+static bool sign(const std::string &key, std::span<const char> body, char *signature) {
   uint8_t mac[SHA256_SIZE];
   if (!hmac(key, body, mac))
     return false;
@@ -74,7 +75,7 @@ static esp_err_t on_http_event(esp_http_client_event_t *event) {
 }
 
 // POSTs a body signed with the tug's key. Returns the HTTP status, or 0 with err set when there was no answer.
-static int post_signed(const Provisioning &settings, const std::string &url, const std::string &body, Answer &answer,
+static int post_signed(const Provisioning &settings, const std::string &url, std::span<const char> body, Answer &answer,
                        esp_err_t &err) {
   char signature[SIGNATURE_SIZE];
   if (!sign(settings.upload_key, body, signature)) {
@@ -225,7 +226,7 @@ void TugLogger::flight_log_step() {
       this->store_.mark_flight_log_sent(file);
       continue;
     }
-    std::string csv;
+    LargeString csv;
     if (!this->store_.read_flight_log(file.name, csv, MAX_FLIGHT_LOG)) {
       ESP_LOGW(TAG, "Flight record %s could not be read", file.name.c_str());
       this->last_flight_log_ms_ = now;
@@ -235,7 +236,8 @@ void TugLogger::flight_log_step() {
     const FlightLogFile read{file.name, csv.size()};
     Answer answer{};
     esp_err_t err;
-    const int status = post_signed(this->provisioning_, url, flight_log_body(file.name, csv), answer, err);
+    const LargeString body = flight_log_body(file.name, csv);
+    const int status = post_signed(this->provisioning_, url, body, answer, err);
     switch (classify_status(status)) {
       case UploadResult::UPLOAD_RESULT_SENT:
         ESP_LOGI(TAG, "Flight record %s sent (%zu bytes)", file.name.c_str(), read.size);
@@ -489,7 +491,8 @@ void TugLogger::airfields_step() {
   this->last_airfields_ms_ = now == 0 ? 1 : now;
   Answer answer{};
   esp_err_t err;
-  const int status = post_signed(this->provisioning_, upload_url.substr(0, slash) + "/airfields", "{}", answer, err);
+  const std::string body = "{}";
+  const int status = post_signed(this->provisioning_, upload_url.substr(0, slash) + "/airfields", body, answer, err);
   const std::string text(answer.text, answer.length);
   Provisioning fetched;
   if (status != 200 || !parse_airfields(text, fetched)) {

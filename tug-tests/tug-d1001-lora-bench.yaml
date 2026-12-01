@@ -1,0 +1,5 @@
+# tug-d1001-lora.yaml with the bench networks and the API, for a D1001 in use that is updated from ESPHome.
+# Never publish this build: it holds the networks' passwords and the API key.
+packages:
+  tug: !include tug-d1001-lora.yaml
+  bench: !include bench.yaml

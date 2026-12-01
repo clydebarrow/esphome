@@ -8,6 +8,8 @@
 #include <string>
 #include <vector>
 
+#include "esphome/core/helpers.h"
+
 #include "airfields.h"
 #include "flight_detector.h"
 
@@ -38,7 +40,10 @@ struct FlightLogFile {
 };
 
 /// The body that sends a flight record to the Worker: {"name": ..., "csv": ...}.
-std::string flight_log_body(const std::string &name, const std::string &csv);
+/// A string in PSRAM where there is any: internal RAM can't hold a flight record.
+using LargeString = std::basic_string<char, std::char_traits<char>, RAMAllocator<char>>;
+
+LargeString flight_log_body(const std::string &name, const LargeString &csv);
 
 /// What the status bar counts. Flight time is the tug's, takeoff to landing.
 struct TowTotals {
@@ -200,7 +205,7 @@ class TowStore {
   void end_flight_log();
   /// Records in tug/flights/ not yet sent, or grown since they were sent, oldest first; never the one being written.
   std::vector<FlightLogFile> unsent_flight_logs();
-  bool read_flight_log(const std::string &name, std::string &content, size_t max_size);
+  bool read_flight_log(const std::string &name, LargeString &content, size_t max_size);
   /// Notes that the record was sent at this size, so it goes again only if it grows.
   bool mark_flight_log_sent(const FlightLogFile &file);
   size_t queued_count();

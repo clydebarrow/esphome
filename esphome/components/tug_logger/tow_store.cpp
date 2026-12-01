@@ -244,7 +244,7 @@ bool parse_provisioning(const std::string &text, Provisioning &out) {
   return valid;
 }
 
-static bool read_file(const std::string &path, std::string &content, size_t max_size = MAX_FILE) {
+template<typename S> static bool read_file(const std::string &path, S &content, size_t max_size = MAX_FILE) {
   FILE *file = fopen(path.c_str(), "rb");
   if (file == nullptr)
     return false;
@@ -336,8 +336,8 @@ void TowStore::end_flight_log() {
   this->flight_log_open_ = false;
 }
 
-std::string flight_log_body(const std::string &name, const std::string &csv) {
-  std::string body;
+LargeString flight_log_body(const std::string &name, const LargeString &csv) {
+  LargeString body;
   body.reserve(csv.size() + csv.size() / 16 + name.size() + 32);
   body += "{\"name\":\"";
   body += name;
@@ -409,7 +409,7 @@ std::vector<FlightLogFile> TowStore::unsent_flight_logs() {
   return unsent;
 }
 
-bool TowStore::read_flight_log(const std::string &name, std::string &content, size_t max_size) {
+bool TowStore::read_flight_log(const std::string &name, LargeString &content, size_t max_size) {
   std::lock_guard<std::mutex> guard(this->lock_);
   return read_file(this->dir_ + "/" + FLIGHTS_DIR + "/" + name + CSV_SUFFIX, content, max_size);
 }

@@ -641,7 +641,7 @@ TEST_F(TowStoreTest, SendsEachFinishedFlightRecordOnceUnlessItGrows) {
   EXPECT_EQ(unsent[0].name, "20261101-085901");
   EXPECT_EQ(unsent[0].size, 7u);
   EXPECT_EQ(unsent[1].name, "no-clock-123456");
-  std::string csv;
+  LargeString csv;
   ASSERT_TRUE(this->store->read_flight_log(unsent[0].name, csv, 1024));
   EXPECT_EQ(csv, "header\n");
 
@@ -680,7 +680,8 @@ TEST(FlightLogBody, EscapesTheRecordAsJson) {
             "{\"name\":\"20261101-085901\",\"csv\":\"# a \\\"b\\\" c\\\\d\\n1,2 \\n\"}");
   // It parses, and gives the text back
   std::string csv;
-  ASSERT_TRUE(json::parse_json(flight_log_body("x", "a\"\\\nb\n"), [&csv](JsonObject root) {
+  const LargeString body = flight_log_body("x", "a\"\\\nb\n");
+  ASSERT_TRUE(json::parse_json(reinterpret_cast<const uint8_t *>(body.data()), body.size(), [&csv](JsonObject root) {
     csv = root["csv"].as<std::string>();
     return true;
   }));
