@@ -7,5 +7,9 @@ api:
   encryption:
     key: !secret tug_api_key
 
+# Updates from ESPHome over the local network; builds for use take theirs from the Worker only
+ota:
+  - platform: esphome
+
 wifi:
   networks: !include ../../../my-devices/wifi-networks.yaml

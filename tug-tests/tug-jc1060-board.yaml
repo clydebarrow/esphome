@@ -42,9 +42,6 @@ esp32_hosted:
   d3_pin: GPIO17
   active_high: true
 
-ota:
-  - platform: esphome
-
 # Touch and the clock share this bus
 i2c:
   - id: main_i2c

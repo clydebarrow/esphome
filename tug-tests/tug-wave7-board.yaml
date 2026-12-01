@@ -21,9 +21,6 @@ psram:
 preferences:
   flash_write_interval: 1min
 
-ota:
-  - platform: esphome
-
 # Touch and the expander share this bus
 i2c:
   - id: main_i2c

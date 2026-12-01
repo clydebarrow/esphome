@@ -282,10 +282,9 @@ receiver_identity:
   id: identity
   wifi_networks_id: wifi_networks_hub
 
-# On the local network with `esphome upload`, or from anywhere through the Worker: publish the .ota.bin in Admin, and
-# the receiver installs it at its next check (an hour after it starts and every hour, or the Check firmware button)
+# From the Worker: the receiver installs its channel's build at its next check (an hour after it starts and every
+# hour). receiver-bench.yaml adds updates from ESPHome over the local network.
 ota:
-  - platform: esphome
   - platform: http_request
     id: ota_http
 

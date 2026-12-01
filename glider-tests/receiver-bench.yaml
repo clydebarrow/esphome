@@ -10,6 +10,10 @@ api:
   # The key is encryption_key in my-devices/secrets.yaml
   encryption: !include ../../../my-devices/api-encryption.yaml
 
+# Updates from ESPHome over the local network; builds for use take theirs from the Worker only
+ota:
+  - platform: esphome
+
 time:
   # Home Assistant's clock, where it is connected: NTP may be blocked on the receiver's network
   - platform: homeassistant

@@ -65,9 +65,6 @@ psram:
 logger:
   hardware_uart: UART0
 
-ota:
-  - platform: esphome
-
 # Joined only to the SkyEcho, so out of range of every network is normal
 wifi:
   reboot_timeout: 0s

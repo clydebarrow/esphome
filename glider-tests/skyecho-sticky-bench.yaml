@@ -9,3 +9,7 @@ packages:
 api:
   reboot_timeout: 0s
   encryption: !include ../../../my-devices/api-encryption.yaml
+
+# Updates from ESPHome over the local network; the published build is updated over USB only
+ota:
+  - platform: esphome

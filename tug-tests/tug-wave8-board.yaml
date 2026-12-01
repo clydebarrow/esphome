@@ -46,9 +46,6 @@ esp32_hosted:
   d2_pin: GPIO16
   d3_pin: GPIO17
 
-ota:
-  - platform: esphome
-
 # Touch, and the audio codec, which is not used
 i2c:
   - id: main_i2c
