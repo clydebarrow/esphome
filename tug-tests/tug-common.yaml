@@ -403,7 +403,7 @@ lvgl:
             text_font: bold_40
             # Room for the clear button over its right end
             pad_right: "${(96 * scale) | round | int}"
-        # Clears the box, which refreshes the list as typing does (TugUi::picker_text_changed)
+        # LVGL sends no change event when a box with max_length is set to empty text
         - button:
             id: picker_clear
             align: top_right
@@ -415,6 +415,7 @@ lvgl:
               - lvgl.textarea.update:
                   id: picker_text
                   text: ""
+              - lambda: id(ui).picker_text_changed();
             widgets:
               - label: {align: center, text_font: "montserrat_${((14 * scale) | round | int) * 2}", text: "\uF00D"}
         - obj:
