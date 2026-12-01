@@ -1,0 +1,799 @@
+# A SkyEcho traffic display on a Seeed reTerminal Sticky (v1: ESP32-S3R8, 3.97" 800x480 mono e-paper, BQ27220 fuel
+# gauge, three buttons). It joins the glider's SkyEcho over Wi-Fi (skyecho_wifi) and shows its traffic, as the T5
+# tracker does (glider-t5s3pro.yaml), with no FLARM receiver and no tracking:
+# - Left: the traffic, track up while moving and north up when still, in the range chosen with Up and Down or the - and
+#   + buttons on the screen.
+# - Right: the status, or while a target raises the threat alarm, an arrow to it with its distance and height.
+# - A short press of OK, or the List button, shows a list of the nearest 10 of all the traffic received, unfiltered;
+#   another press, Back, a threat alarm, or 20 s goes back.
+# - Holding OK for 3 s powers off: on battery the power hold is released; on USB it sleeps until OK is pressed.
+#
+# LVGL draws the screen. The traffic is worked out each second and the widgets set whether or not the panel is still
+# refreshing; the panel shows the newest state at its next refresh (update_when_display_idle).
+#
+# Pins from the board's spec, as in ~/dev/oss/esp/seeed/sticky/reterminal-sticky.yaml. This build holds no secrets:
+# no Wi-Fi networks but the SkyEcho's, and no API. skyecho-sticky-bench.yaml adds those for the bench.
+
+esphome:
+  name: skyecho-sticky
+  on_boot:
+    # The traffic's dots and labels on the plot, as many as the SkyEcho tracks
+    - priority: -100
+      then:
+        - lambda: |-
+            for (size_t i = 0; i != skyecho::MAX_TRAFFIC_TRACKED; i++) {
+              lv_obj_t *dot = lv_obj_create(id(plot));
+              lv_obj_remove_style_all(dot);
+              lv_obj_set_size(dot, 16, 16);
+              lv_obj_set_style_radius(dot, LV_RADIUS_CIRCLE, 0);
+              lv_obj_set_style_bg_color(dot, lv_color_black(), 0);
+              lv_obj_set_style_bg_opa(dot, LV_OPA_COVER, 0);
+              lv_obj_set_hidden(dot, true);
+              id(traffic_dots).push_back(dot);
+              // An arrowhead along the aircraft's track, for one that reports it
+              lv_obj_t *arrow = lv_line_create(id(plot));
+              lv_obj_set_style_line_width(arrow, 4, 0);
+              lv_obj_set_style_line_color(arrow, lv_color_black(), 0);
+              lv_obj_set_style_line_rounded(arrow, true, 0);
+              lv_obj_set_hidden(arrow, true);
+              id(traffic_arrows).push_back(arrow);
+              lv_obj_t *label = lv_label_create(id(plot));
+              lv_obj_set_style_text_font(label, id(font_small), 0);
+              lv_obj_set_style_text_color(label, lv_color_black(), 0);
+              lv_obj_set_hidden(label, true);
+              id(traffic_labels).push_back(label);
+            }
+        - script.execute: refresh
+
+esp32:
+  variant: esp32s3
+  # W25Q256, 256 Mbit
+  flash_size: 32MB
+  framework:
+    type: esp-idf
+    advanced:
+      # Needed for 32 MB of flash with OTA
+      enable_idf_experimental_features: true
+
+psram:
+  mode: octal
+  speed: 80MHz
+
+logger:
+  hardware_uart: UART0
+
+ota:
+  - platform: esphome
+
+# Joined only to the SkyEcho, so out of range of every network is normal
+wifi:
+  reboot_timeout: 0s
+
+skyecho:
+  id: skyecho_hub
+  # Traffic further off than these is left off the screen, and raises no warning unless it is a threat
+  max_distance: 10km
+  max_altitude_difference: 3000ft
+
+# Joins the SkyEcho it remembers, or the strongest in range
+skyecho_wifi:
+  id: skyecho_join
+
+time:
+  - platform: skyecho
+    id: skyecho_time
+
+# The power latch: held on from the start; released to power off on battery
+switch:
+  - platform: gpio
+    id: pwr_lock
+    setup_priority: 1002
+    pin:
+      number: GPIO46
+      ignore_strapping_warning: true
+  - platform: gpio
+    id: pwr_hold
+    setup_priority: 1001
+    pin:
+      number: GPIO45
+      ignore_strapping_warning: true
+    restore_mode: ALWAYS_ON
+    on_turn_on:
+      - delay: 5ms
+      - switch.toggle: pwr_lock
+  # Battery charging enable, active low
+  - platform: gpio
+    id: bat_chg_en
+    pin: GPIO39
+    inverted: true
+    restore_mode: ALWAYS_ON
+
+i2c:
+  # The RTC, IMU, SHT40 and BQ27220
+  - id: bus_sensor
+    sda: GPIO1
+    scl:
+      number: GPIO0
+      ignore_strapping_warning: true
+    frequency: 400kHz
+  # The touch panel
+  - id: bus_touch
+    sda:
+      number: GPIO3
+      ignore_strapping_warning: true
+    scl: GPIO2
+
+spi:
+  id: spi_epaper
+  clk_pin: GPIO13
+  mosi_pin: GPIO14
+
+sensor:
+  - platform: bq27220
+    i2c_id: bus_sensor
+    update_interval: 30s
+    battery_level:
+      id: battery_level
+      name: Battery level
+
+globals:
+  # The plot's range: 2, 5 or 10 nm
+  - id: range_index
+    type: int
+    restore_value: true
+    initial_value: "1"
+  # Powering off: the countdown or the off screen is up
+  - id: powering_off
+    type: bool
+    initial_value: "false"
+  # A target raises the threat alarm
+  - id: alarm_now
+    type: bool
+    initial_value: "false"
+  # The plot's dots and labels, made at boot
+  - id: traffic_dots
+    type: std::vector<lv_obj_t *>
+  - id: traffic_labels
+    type: std::vector<lv_obj_t *>
+  - id: traffic_arrows
+    type: std::vector<lv_obj_t *>
+
+binary_sensor:
+  - platform: gpio
+    id: button_up
+    pin:
+      number: GPIO5
+      inverted: true
+      mode:
+        input: true
+    on_press:
+      - script.execute:
+          id: change_range
+          step: -1
+  - platform: gpio
+    id: button_down
+    pin:
+      number: GPIO6
+      inverted: true
+      mode:
+        input: true
+    on_press:
+      - script.execute:
+          id: change_range
+          step: 1
+  - platform: gpio
+    id: button_ok
+    pin:
+      number: GPIO4
+      inverted: true
+      mode:
+        input: true
+      allow_other_uses: true
+    on_press:
+      - script.execute: hold_to_power_off
+    # A short press: the traffic list, or back from it
+    on_click:
+      - min_length: 30ms
+        max_length: 1s
+        then:
+          - if:
+              condition:
+                lambda: return !id(powering_off);
+              then:
+                - if:
+                    condition:
+                      lvgl.page.is_showing: list_page
+                    then:
+                      - script.execute: show_main
+                    else:
+                      - script.execute: show_list
+    on_release:
+      - if:
+          # Once off has been drawn, powering off goes on
+          condition:
+            lambda: return !id(powering_off);
+          then:
+            - script.stop: hold_to_power_off
+
+# On USB the board stays powered when the hold is released, so it sleeps until OK is pressed
+deep_sleep:
+  id: sleep_ctl
+  esp32_ext1_wakeup:
+    pins:
+      - number: GPIO4
+        allow_other_uses: true
+    mode: ANY_LOW
+
+script:
+  - id: change_range
+    parameters:
+      step: int
+    then:
+      - lambda: id(range_index) = std::max(0, std::min(2, id(range_index) + step));
+      - script.execute: refresh
+  - id: show_list
+    then:
+      - lvgl.page.show: list_page
+      - script.execute: refresh
+      - script.execute: list_timeout
+  - id: show_main
+    then:
+      - script.stop: list_timeout
+      - lvgl.page.show: main_page
+  # The traffic list goes back to the main page after 20 s
+  - id: list_timeout
+    mode: restart
+    then:
+      - delay: 20s
+      - lvgl.page.show: main_page
+  - id: hold_to_power_off
+    mode: restart
+    then:
+      # A short press does nothing, so the countdown starts after a second
+      - delay: 1s
+      - lvgl.page.show: power_page
+      - lvgl.label.update: {id: power_title, text: "Powering off in"}
+      - lvgl.label.update: {id: power_big, text: "3 s"}
+      - lvgl.label.update: {id: power_note, text: "Keep holding OK, or let go to cancel"}
+      - delay: 1s
+      - lvgl.label.update: {id: power_big, text: "2 s"}
+      - delay: 1s
+      - lvgl.label.update: {id: power_big, text: "1 s"}
+      - delay: 1s
+      - lambda: |-
+          ESP_LOGI("power", "Powering off");
+          id(powering_off) = true;
+      - lvgl.label.update: {id: power_title, text: ""}
+      - lvgl.label.update: {id: power_big, text: "Off"}
+      - lvgl.label.update: {id: power_note, text: "Press OK to turn on"}
+      # The off screen must reach the panel before the power goes: LVGL hands it over once the panel is idle
+      - delay: 500ms
+      - wait_until:
+          condition:
+            lambda: return !id(screen).is_updating();
+          timeout: 5s
+      - delay: 500ms
+      - wait_until:
+          condition:
+            lambda: return !id(screen).is_updating();
+          timeout: 5s
+      - switch.turn_off: pwr_hold
+      - delay: 500ms
+      # Still running, so on USB: sleep once OK is let go, or it would wake at once
+      - wait_until:
+          condition:
+            binary_sensor.is_off: button_ok
+      - deep_sleep.enter: sleep_ctl
+  # Works out the traffic and sets the widgets. LVGL redraws only what changed, and the panel shows it at its next
+  # refresh, so this runs whether or not the panel is busy.
+  - id: refresh
+    then:
+      - lambda: |-
+          // Text and flags are only changed when they differ, so that unchanged widgets aren't redrawn
+          auto set_text = [](lv_obj_t *label, const char *text) {
+            if (strcmp(lv_label_get_text(label), text) != 0)
+              lv_label_set_text(label, text);
+          };
+          auto set_hidden = [](lv_obj_t *obj, bool hidden) {
+            if (lv_obj_is_hidden(obj) != hidden)
+              lv_obj_set_hidden(obj, hidden);
+          };
+          auto name_of = [](const skyecho::gdl90PositionReport_t &report, char *name, size_t size) {
+            if (report.callsign[0] != '\0') {
+              snprintf(name, size, "%s", report.callsign);
+            } else {
+              snprintf(name, size, "%06X", (unsigned) report.address);
+            }
+          };
+          static const char *const POINTS[8] = {"N", "NE", "E", "SE", "S", "SW", "W", "NW"};
+          char buf[64];
+
+          // The SkyEcho's own position: it has the GPS
+          skyecho::OwnshipT own;
+          const bool placed = id(skyecho_hub).get_traffic_ownship(&own);
+          // Track up while moving, as a pilot sees it; north up when still, as the track means nothing then
+          const bool track_up = placed && own.report.isTrackValid && own.report.isGroundSpeedValid &&
+                                own.report.groundSpeed * 3.6f > 10.0f;
+          const float course = track_up ? own.report.track : 0.0f;
+          const float course_rad = course * (float) M_PI / 180.0f;
+          const float course_sin = sinf(course_rad), course_cos = cosf(course_rad);
+          static const float RANGES_NM[3] = {2.0f, 5.0f, 10.0f};
+          const float range_nm = RANGES_NM[std::max(0, std::min(2, id(range_index)))];
+          const float range_m = range_nm * 1852.0f;
+
+          // The plot: center (240, 240), outer ring radius 224
+          const int cx = 240, cy = 240, radius = 224;
+          snprintf(buf, sizeof(buf), "%g nm", range_nm / 2);
+          set_text(id(ring_inner_label), buf);
+          snprintf(buf, sizeof(buf), "%g nm", range_nm);
+          set_text(id(ring_outer_label), buf);
+          set_text(id(mode_label), track_up ? "Track up" : "North up");
+          // Moved only when it changes: aligning marks it for redrawing even in the same place
+          static int north_x = INT32_MIN, north_y = INT32_MIN;
+          const int nx = -(int) lroundf((radius - 18) * course_sin), ny = -(int) lroundf((radius - 18) * course_cos);
+          if (nx != north_x || ny != north_y) {
+            north_x = nx;
+            north_y = ny;
+            lv_obj_align(id(north_label), LV_ALIGN_CENTER, nx, ny);
+          }
+
+          static skyecho::TrafficT traffic[skyecho::MAX_TRAFFIC_TRACKED];
+          id(skyecho_hub).get_traffic(traffic, skyecho::MAX_TRAFFIC_TRACKED);
+          const auto &limits = id(skyecho_hub).get_threat_settings();
+          size_t shown = 0;
+          if (placed) {
+            for (const auto &t : traffic) {
+              if (!t.active || shown == id(traffic_dots).size())
+                continue;
+              const float north = skyecho::trafficNorthing(&own.report, &t.report);
+              const float east = skyecho::trafficEasting(&own.report, &t.report);
+              const float distance = std::sqrt(north * north + east * east);
+              if (distance > limits.max_distance ||
+                  (t.report.isAltitudeValid && own.report.isAltitudeValid &&
+                   std::fabs(t.report.altitude - own.report.altitude) > limits.max_altitude_difference))
+                continue;
+              // Beyond the outer ring, on its edge
+              const float scale = radius / std::max(range_m, distance);
+              const float right = east * course_cos - north * course_sin;
+              const float ahead = north * course_cos + east * course_sin;
+              const int x = cx + (int) lroundf(right * scale);
+              const int y = cy - (int) lroundf(ahead * scale);
+              lv_obj_t *dot = id(traffic_dots)[shown];
+              lv_obj_t *arrow = id(traffic_arrows)[shown];
+              lv_obj_t *label = id(traffic_labels)[shown];
+              lv_obj_set_pos(label, x + 14, y - 24);
+              if (t.report.isTrackValid) {
+                // An outline arrowhead, turned as the plot is: its tip 14 px ahead, its base corners behind
+                static lv_point_precise_t heads[skyecho::MAX_TRAFFIC_TRACKED][4];
+                lv_point_precise_t *head = heads[shown];
+                const float h = (t.report.track - course) * (float) M_PI / 180.0f;
+                auto at = [&](float angle, float length) -> lv_point_precise_t {
+                  return {(lv_value_precise_t) (x + length * sinf(h + angle)),
+                          (lv_value_precise_t) (y - length * cosf(h + angle))};
+                };
+                head[0] = at(0.0f, 14.0f);
+                head[1] = at(2.5f, 12.0f);
+                head[2] = at((float) M_PI, 4.0f);
+                head[3] = at(-2.5f, 12.0f);
+                static lv_point_precise_t closed[skyecho::MAX_TRAFFIC_TRACKED][5];
+                for (int k = 0; k != 4; k++)
+                  closed[shown][k] = head[k];
+                closed[shown][4] = head[0];
+                lv_line_set_points(arrow, closed[shown], 5);
+                set_hidden(arrow, false);
+                set_hidden(dot, true);
+              } else {
+                lv_obj_set_pos(dot, x - 8, y - 8);
+                set_hidden(dot, false);
+                set_hidden(arrow, true);
+              }
+              char name[16];
+              name_of(t.report, name, sizeof(name));
+              if (t.report.isAltitudeValid && own.report.isAltitudeValid) {
+                snprintf(buf, sizeof(buf), "%s\n%+d ft", name,
+                         (int) lroundf((t.report.altitude - own.report.altitude) / 0.3048f));
+              } else {
+                snprintf(buf, sizeof(buf), "%s", name);
+              }
+              set_text(label, buf);
+              set_hidden(label, false);
+              shown++;
+            }
+          }
+          for (size_t i = shown; i < id(traffic_dots).size(); i++) {
+            set_hidden(id(traffic_dots)[i], true);
+            set_hidden(id(traffic_arrows)[i], true);
+            set_hidden(id(traffic_labels)[i], true);
+          }
+
+          // Right: the alert while a target raises the alarm, else the status
+          const auto &threat = id(skyecho_hub).get_threat();
+          id(alarm_now) = threat.valid && threat.assessment.alarm;
+          set_hidden(id(alert_box), !id(alarm_now));
+          set_hidden(id(status_box), id(alarm_now));
+          if (id(alarm_now)) {
+            float bearing = atan2f(threat.east, threat.north) * 180.0f / (float) M_PI;
+            if (bearing < 0)
+              bearing += 360.0f;
+            const float angle = track_up ? bearing - course : bearing;
+            const float a = angle * (float) M_PI / 180.0f;
+            // The arrow in the alert box's coordinates: its ring is centered at (160, 170), radius 100
+            const float ax = 160, ay = 170, r = 100;
+            static lv_point_precise_t shaft[2];
+            static lv_point_precise_t head[3];
+            const float tx = ax + r * 0.8f * sinf(a), ty = ay - r * 0.8f * cosf(a);
+            shaft[0] = {(lv_value_precise_t) (ax - r * 0.6f * sinf(a)), (lv_value_precise_t) (ay + r * 0.6f * cosf(a))};
+            shaft[1] = {(lv_value_precise_t) tx, (lv_value_precise_t) ty};
+            const float spread = 0.5f, back = r * 0.35f;
+            head[0] = {(lv_value_precise_t) (tx - back * sinf(a - spread)), (lv_value_precise_t) (ty + back * cosf(a - spread))};
+            head[1] = {(lv_value_precise_t) tx, (lv_value_precise_t) ty};
+            head[2] = {(lv_value_precise_t) (tx - back * sinf(a + spread)), (lv_value_precise_t) (ty + back * cosf(a + spread))};
+            lv_line_set_points(id(arrow_shaft)->obj, shaft, 2);
+            lv_line_set_points(id(arrow_head)->obj, head, 3);
+            set_hidden(id(alert_north), track_up);
+            const float d = std::sqrt(threat.north * threat.north + threat.east * threat.east);
+            snprintf(buf, sizeof(buf), "%.1f nm", d / 1852.0f);
+            set_text(id(alert_distance), buf);
+            const int rel = (int) lroundf(threat.altitude / 0.3048f);
+            snprintf(buf, sizeof(buf), "%+d ft %s", rel, rel > 150 ? "above" : rel < -150 ? "below" : "level");
+            set_text(id(alert_height), buf);
+            char name[16];
+            name_of(threat.report, name, sizeof(name));
+            if (track_up) {
+              const int oclock = (int) lroundf(fmodf(angle + 720.0f, 360.0f) / 30.0f) % 12;
+              snprintf(buf, sizeof(buf), "%d o'clock  %s", oclock == 0 ? 12 : oclock, name);
+            } else {
+              snprintf(buf, sizeof(buf), "%s  %s", POINTS[(int) lroundf(bearing / 45.0f) % 8], name);
+            }
+            set_text(id(alert_direction), buf);
+          } else {
+            set_text(id(status_link), id(skyecho_join).has_skyecho() ? "Connected" : "Not connected");
+            auto *wifi = wifi::global_wifi_component;
+            if (wifi->is_connected()) {
+              char ssid[wifi::SSID_BUFFER_SIZE];
+              snprintf(buf, sizeof(buf), "\U000F05A9 %.16s", wifi->wifi_ssid_to(ssid));
+            } else {
+              snprintf(buf, sizeof(buf), "\U000F05AA Wi-Fi off");
+            }
+            set_text(id(status_wifi), buf);
+            set_text(id(status_gps), placed ? "GPS fix" : "No GPS fix");
+            snprintf(buf, sizeof(buf), "Traffic %u", (unsigned) shown);
+            set_text(id(status_traffic), buf);
+            snprintf(buf, sizeof(buf), "Range %g nm", range_nm);
+            set_text(id(status_range), buf);
+            if (id(battery_level).has_state()) {
+              snprintf(buf, sizeof(buf), "Battery %.0f%%", id(battery_level).state);
+            } else {
+              buf[0] = '\0';
+            }
+            set_text(id(status_battery), buf);
+            auto now = id(skyecho_time).utcnow();
+            if (now.is_valid()) {
+              now.strftime(buf, sizeof(buf), "%H:%M UTC");
+            } else {
+              buf[0] = '\0';
+            }
+            set_text(id(status_time), buf);
+          }
+
+          // The list page: the aircraft the SkyEcho reports, unfiltered, nearest first; in address order before
+          // there is a position
+          if (lv_screen_active() == id(list_page)->obj) {
+            struct Row {
+              const skyecho::TrafficT *traffic;
+              float distance;
+              float bearing;
+            };
+            Row rows[skyecho::MAX_TRAFFIC_TRACKED];
+            size_t count = 0;
+            for (const auto &t : traffic) {
+              if (!t.active)
+                continue;
+              Row row{&t, NAN, NAN};
+              if (placed) {
+                const float north = skyecho::trafficNorthing(&own.report, &t.report);
+                const float east = skyecho::trafficEasting(&own.report, &t.report);
+                row.distance = std::sqrt(north * north + east * east);
+                row.bearing = atan2f(east, north) * 180.0f / (float) M_PI;
+                if (row.bearing < 0)
+                  row.bearing += 360.0f;
+              }
+              rows[count++] = row;
+            }
+            std::sort(rows, rows + count, [placed](const Row &a, const Row &b) {
+              return placed ? a.distance < b.distance : a.traffic->report.address < b.traffic->report.address;
+            });
+            if (count > 10) {
+              snprintf(buf, sizeof(buf), "Traffic: %u, nearest 10", (unsigned) count);
+            } else {
+              snprintf(buf, sizeof(buf), "Traffic: %u", (unsigned) count);
+            }
+            set_text(id(list_title), buf);
+            lv_obj_t *lines[10] = {id(row_0), id(row_1), id(row_2), id(row_3), id(row_4),
+                                   id(row_5), id(row_6), id(row_7), id(row_8), id(row_9)};
+            for (size_t i = 0; i != 10; i++) {
+              if (i >= count) {
+                set_text(lines[i], "");
+                continue;
+              }
+              const auto &report = rows[i].traffic->report;
+              char name[16], distance[12], height[12], speed[10];
+              name_of(report, name, sizeof(name));
+              if (std::isnan(rows[i].distance)) {
+                snprintf(distance, sizeof(distance), "-");
+              } else {
+                snprintf(distance, sizeof(distance), "%.1f nm", rows[i].distance / 1852.0f);
+              }
+              if (report.isAltitudeValid && placed && own.report.isAltitudeValid) {
+                snprintf(height, sizeof(height), "%+d ft", (int) lroundf((report.altitude - own.report.altitude) / 0.3048f));
+              } else {
+                snprintf(height, sizeof(height), "-");
+              }
+              if (report.isGroundSpeedValid) {
+                snprintf(speed, sizeof(speed), "%.0f kt", report.groundSpeed * 3600.0f / 1852.0f);
+              } else {
+                snprintf(speed, sizeof(speed), "-");
+              }
+              snprintf(buf, sizeof(buf), "%-9.9s %8s %9s %-2s %7s", name, distance, height,
+                       std::isnan(rows[i].bearing) ? "" : POINTS[(int) lroundf(rows[i].bearing / 45.0f) % 8], speed);
+              set_text(lines[i], buf);
+            }
+          }
+      # An alarm brings the main page back from the list
+      - if:
+          condition:
+            and:
+              - lambda: return id(alarm_now);
+              - lvgl.page.is_showing: list_page
+          then:
+            - script.execute: show_main
+
+# The touch panel's rail
+power_supply:
+  - id: tp_power
+    pin: GPIO42
+    enable_on_boot: true
+    setup_priority: 1200
+
+touchscreen:
+  - platform: gt911
+    id: touch
+    i2c_id: bus_touch
+    interrupt_pin: GPIO21
+    reset_pin: GPIO41
+    display: screen
+    # For the panel unrotated: LVGL turns it, and the touches with it, by its rotation. The panel's raw x runs along
+    # the screen's height, so the axes are swapped; the ranges are for after the swap.
+    transform:
+      mirror_x: false
+      mirror_y: false
+      swap_xy: true
+    calibration:
+      x_min: 0
+      x_max: 800
+      y_min: 0
+      y_max: 480
+
+font:
+  - file: {type: gfonts, family: Roboto, weight: 700}
+    id: font_huge
+    size: 60
+  - file: {type: gfonts, family: Roboto, weight: 700}
+    id: font_big
+    size: 40
+  - file: {type: gfonts, family: Roboto, weight: 500}
+    id: font_medium
+    size: 28
+    # Material Design Icons for the Wi-Fi line: joined and off
+    extras:
+      - file: {type: web, url: "https://cdn.jsdelivr.net/npm/@mdi/font@7.4.47/fonts/materialdesignicons-webfont.ttf"}
+        glyphs: ["\U000F05A9", "\U000F05AA"]
+  - file: {type: gfonts, family: Roboto, weight: 500}
+    id: font_small
+    size: 20
+  - file: {type: gfonts, family: Roboto Mono, weight: 500}
+    id: font_mono
+    size: 26
+  # This glider, at the plot's center
+  - file: {type: web, url: "https://cdn.jsdelivr.net/npm/@mdi/font@7.4.47/fonts/materialdesignicons-webfont.ttf"}
+    id: font_icon
+    size: 32
+    glyphs: ["\U000F0390"]
+
+display:
+  - platform: epaper_spi
+    id: screen
+    model: seeed-reterminal-sticky
+    spi_id: spi_epaper
+    # Partial updates in between, which don't flash the panel
+    full_update_every: 20
+    # LVGL hands it each frame
+    update_interval: never
+
+lvgl:
+  id: lvgl_id
+  displays: screen
+  touchscreens: touch
+  rotation: 180
+  # A frame is handed to the panel only once its last refresh is done
+  update_when_display_idle: true
+  buffer_size: 100%
+  default_font: font_medium
+  style_definitions:
+    - id: plain
+      bg_opa: transp
+      border_width: 0
+      pad_all: 0
+      radius: 0
+      outline_width: 0
+      shadow_width: 0
+    - id: ring
+      bg_opa: transp
+      border_width: 2
+      border_color: black
+      radius: 1000
+      pad_all: 0
+  theme:
+    label:
+      text_color: black
+    button:
+      bg_color: white
+      bg_opa: cover
+      border_width: 2
+      border_color: black
+      radius: 8
+      shadow_width: 0
+      text_color: black
+  pages:
+    - id: main_page
+      bg_color: white
+      bg_opa: cover
+      scrollable: false
+      widgets:
+        - obj:
+            id: plot
+            styles: plain
+            x: 0
+            y: 0
+            width: 480
+            height: 480
+            scrollable: false
+            widgets:
+              - obj: {styles: ring, align: center, width: 448, height: 448, scrollable: false}
+              - obj: {styles: ring, align: center, width: 224, height: 224, scrollable: false}
+              - label: {id: ring_inner_label, align: center, y: 96, text_font: font_small, text: ""}
+              - label: {id: ring_outer_label, align: center, y: 208, text_font: font_small, text: ""}
+              - label: {id: north_label, align: center, y: -206, text_font: font_small, text: "N"}
+              - label: {id: mode_label, x: 4, y: 4, text_font: font_small, text: ""}
+              - label: {align: center, text_font: font_icon, text: "\U000F0390"}
+              - button:
+                  align: bottom_left
+                  width: 64
+                  height: 56
+                  on_click:
+                    - script.execute: {id: change_range, step: -1}
+                  widgets:
+                    - label: {align: center, text_font: font_big, text: "-"}
+              - button:
+                  align: bottom_right
+                  width: 64
+                  height: 56
+                  on_click:
+                    - script.execute: {id: change_range, step: 1}
+                  widgets:
+                    - label: {align: center, text_font: font_big, text: "+"}
+        - obj: {styles: plain, x: 480, y: 0, width: 2, height: 480, bg_color: black, bg_opa: cover}
+        # Status
+        - obj:
+            id: status_box
+            styles: plain
+            x: 482
+            y: 0
+            width: 318
+            height: 480
+            pad_left: 22
+            pad_top: 16
+            scrollable: false
+            layout:
+              type: flex
+              flex_flow: column
+              pad_row: 12
+            widgets:
+              - label: {text_font: font_big, text: "SkyEcho"}
+              - label: {id: status_link, text: ""}
+              - label: {id: status_wifi, text: ""}
+              - label: {id: status_gps, text: ""}
+              - label: {id: status_traffic, text: ""}
+              - label: {id: status_range, text: ""}
+              - label: {id: status_battery, text: ""}
+              - label: {id: status_time, text_font: font_small, text: ""}
+              - button:
+                  width: 140
+                  height: 56
+                  on_click:
+                    - script.execute: show_list
+                  widgets:
+                    - label: {align: center, text: "List"}
+        # The alert, in place of the status while a target raises the alarm
+        - obj:
+            id: alert_box
+            styles: plain
+            hidden: true
+            x: 482
+            y: 0
+            width: 318
+            height: 480
+            scrollable: false
+            widgets:
+              - label:
+                  x: 0
+                  y: 0
+                  width: 318
+                  height: 52
+                  text_align: center
+                  text_font: font_big
+                  text_color: white
+                  bg_color: black
+                  bg_opa: cover
+                  text: "TRAFFIC"
+              - obj: {styles: ring, x: 60, y: 70, width: 200, height: 200, border_width: 4, scrollable: false}
+              - label: {id: alert_north, x: 152, y: 76, text_font: font_small, text: "N"}
+              - line:
+                  id: arrow_shaft
+                  x: 0
+                  y: 0
+                  points: [[160, 230], [160, 90]]
+                  line_width: 9
+                  line_color: black
+              - line:
+                  id: arrow_head
+                  x: 0
+                  y: 0
+                  points: [[140, 120], [160, 90], [180, 120]]
+                  line_width: 9
+                  line_color: black
+              - label: {id: alert_distance, align: top_mid, y: 290, text_font: font_huge, text: ""}
+              - label: {id: alert_height, align: top_mid, y: 370, text: ""}
+              - label: {id: alert_direction, align: top_mid, y: 416, text: ""}
+    - id: list_page
+      bg_color: white
+      bg_opa: cover
+      scrollable: false
+      widgets:
+        - label: {id: list_title, x: 12, y: 10, text: ""}
+        - button:
+            align: top_right
+            x: -8
+            y: 6
+            width: 140
+            height: 52
+            on_click:
+              - script.execute: show_main
+            widgets:
+              - label: {align: center, text: "Back"}
+        - label: {x: 12, y: 66, text_font: font_mono, text: "Aircraft  Distance    Height Dir   Speed"}
+        - obj: {styles: plain, x: 0, y: 100, width: 800, height: 2, bg_color: black, bg_opa: cover}
+        - label: {id: row_0, x: 12, y: 108, text_font: font_mono, text: ""}
+        - label: {id: row_1, x: 12, y: 144, text_font: font_mono, text: ""}
+        - label: {id: row_2, x: 12, y: 180, text_font: font_mono, text: ""}
+        - label: {id: row_3, x: 12, y: 216, text_font: font_mono, text: ""}
+        - label: {id: row_4, x: 12, y: 252, text_font: font_mono, text: ""}
+        - label: {id: row_5, x: 12, y: 288, text_font: font_mono, text: ""}
+        - label: {id: row_6, x: 12, y: 324, text_font: font_mono, text: ""}
+        - label: {id: row_7, x: 12, y: 360, text_font: font_mono, text: ""}
+        - label: {id: row_8, x: 12, y: 396, text_font: font_mono, text: ""}
+        - label: {id: row_9, x: 12, y: 432, text_font: font_mono, text: ""}
+    - id: power_page
+      bg_color: white
+      bg_opa: cover
+      scrollable: false
+      widgets:
+        - label: {id: power_title, align: top_mid, y: 110, text_font: font_big, text: ""}
+        - label: {id: power_big, align: top_mid, y: 170, text_font: font_huge, text: ""}
+        - label: {id: power_note, align: top_mid, y: 270, text: ""}
+
+interval:
+  # The traffic, alert and status each second, whether or not the panel is still refreshing
+  - interval: 1s
+    then:
+      - script.execute: refresh

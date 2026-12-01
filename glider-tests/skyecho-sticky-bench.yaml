@@ -1,0 +1,11 @@
+# skyecho-sticky.yaml on the bench: also joins the bench networks, below the SkyEcho, with the API for logs and ESPHome
+# updates over Wi-Fi. Never publish this build: it holds the networks' passwords and the API key.
+packages:
+  display: !include skyecho-sticky.yaml
+  bench_wifi:
+    wifi:
+      networks: !include ../../../my-devices/wifi-networks.yaml
+
+api:
+  reboot_timeout: 0s
+  encryption: !include ../../../my-devices/api-encryption.yaml
