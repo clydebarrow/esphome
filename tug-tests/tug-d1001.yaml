@@ -18,18 +18,21 @@ esphome:
   on_boot:
     - priority: -100
       then:
-        - lambda: id(rtc).read_time();
+        - pcf8563.read_time: rtc
 
 time:
   - id: !extend skyecho_time
     on_time_sync:
-      - lambda: id(rtc).write_time();
+      - pcf8563.write_time: rtc
 
 globals:
   - id: powering_off
     type: bool
 
 tug_logger:
+  # Joined to tug-common.yaml's
+  on_landed:
+    - script.execute: dim_if_idle
   external_power_id: external_power
   battery_id: vbat
   # The BME688 in the case (tug-d1001-board.yaml)
@@ -72,19 +75,36 @@ deep_sleep:
     mode: ANY_HIGH
 
 script:
-  # Sets the backlight at once, if it is on and not already at that level
+  # Sets the backlight at once, if it is on
   - id: set_backlight
     parameters:
       level: float
     then:
-      - lambda: |-
-          if (!id(backlight).current_values.is_on() ||
-              std::fabs(id(backlight).current_values.get_brightness() - level) < 0.01f)
-            return;
-          auto call = id(backlight).make_call();
-          call.set_brightness(level);
-          call.set_transition_length(0);
-          call.perform();
+      - if:
+          condition:
+            light.is_on: backlight
+          then:
+            - light.turn_on:
+                id: backlight
+                brightness: !lambda return level;
+                transition_length: 0s
+  # Dims after 2 minutes without a touch, except in flight or while powering off. From on_idle, and at landing, as
+  # on_idle fires only once for each idle period, which may have passed in flight.
+  - id: dim_if_idle
+    then:
+      - if:
+          condition:
+            and:
+              - lambda: return !id(powering_off) && !id(logger_id).is_flying();
+              - lvgl.is_idle:
+                  lvgl_id: lvgl_id
+                  timeout: 2min
+          then:
+            - lvgl.pause:
+            # The output's min_power is the lowest; a brightness of 0 would turn the light off
+            - script.execute:
+                id: set_backlight
+                level: 0.01
   - id: power_down_script
     mode: single
     then:
@@ -163,15 +183,7 @@ lvgl:
   on_idle:
     - timeout: 2min
       then:
-        - if:
-            condition:
-              lambda: return !id(powering_off) && !id(logger_id).is_flying();
-            then:
-              - lvgl.pause:
-              # The output's min_power (15%) is the lowest; a brightness of 0 would turn the light off
-              - script.execute:
-                  id: set_backlight
-                  level: 0.01
+        - script.execute: dim_if_idle
   on_resume:
     - lambda: id(logger_id).note_activity();
     - if:

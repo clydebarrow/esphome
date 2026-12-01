@@ -19,7 +19,7 @@ esphome:
   on_boot:
     - priority: -100
       then:
-        - lambda: id(rtc).read_time();
+        - rx8025t.read_time: rtc
 
 tug_logger:
   gps_id: gps_hub
@@ -28,13 +28,13 @@ tug_logger:
 time:
   - id: !extend skyecho_time
     on_time_sync:
-      - lambda: id(rtc).write_time();
+      - rx8025t.write_time: rtc
   # Only valid once the GPS has a real date
   - platform: gps
     gps_id: gps_hub
     timezone: ${timezone}
     on_time_sync:
-      - lambda: id(rtc).write_time();
+      - rx8025t.write_time: rtc
 
 usb_host:
 

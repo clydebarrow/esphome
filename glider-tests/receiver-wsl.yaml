@@ -311,27 +311,27 @@ sensor:
     unit_of_measurement: dBm
     accuracy_decimals: 1
     state_class: measurement
-    update_interval: never
+    update_interval: 100ms
+    # Not while a packet is coming in
+    lambda: |-
+      if (id(radio).is_receiving())
+        return NAN;
+      return id(radio).get_rssi_instant();
+    filters:
+      - filter_out: nan
+      - median:
+          window_size: 100
+          send_every: 100
+          send_first_at: 100
+  # For the status report: millis() wraps after 49.7 days
+  - platform: uptime
+    id: uptime_s
+    update_interval: 60s
 
 interval:
   - interval: 15min
     then:
       - script.execute: fetch_devices
-  - interval: 100ms
-    then:
-      - lambda: |-
-          static std::vector<float> samples;
-          if (id(radio).is_receiving())
-            return;
-          samples.push_back(id(radio).get_rssi_instant());
-          if (samples.size() < 100)
-            return;
-          std::sort(samples.begin(), samples.end());
-          float median = samples[samples.size() / 2];
-          ESP_LOGI("noise", "Noise floor %.1f dBm (lowest %.1f, highest %.1f)", median, samples.front(),
-                   samples.back());
-          id(noise_floor).publish_state(median);
-          samples.clear();
   - interval: 500ms
     then:
       - lambda: |-
@@ -349,37 +349,46 @@ interval:
   # The status for the Admin page; the Worker refuses it until the clock is set, as for the device list
   - interval: 1min
     then:
-      - lambda: |-
-          auto &status = receiver::status;
-          auto *wifi = wifi::global_wifi_component;
-          if (status.busy || !wifi->is_connected() || !receiver::clock_set())
-            return;
-          char ssid[wifi::SSID_BUFFER_SIZE];
-          char ip[network::IP_ADDRESS_BUFFER_SIZE] = "";
-          for (const auto &address : wifi->wifi_sta_ip_addresses()) {
-            if (address.is_ip4()) {
-              address.str_to(ip);
-              break;
-            }
-          }
-          const uint32_t now = millis();
-          status.busy = true;
-          status.body = receiver::status_json(wifi->wifi_ssid_to(ssid), wifi->wifi_rssi(), ip, now / 1000,
-                                              App.get_build_time(), id(noise_floor).state,
-                                              receiver::heard.last_hour(now));
-          status.signature = receiver::sign(id(receiver_key), status.body);
-          id(send_status).execute();
+      - if:
+          condition:
+            and:
+              - not:
+                  script.is_running: send_status
+              - wifi.connected:
+              - lambda: return receiver::clock_set();
+          then:
+            - lambda: |-
+                auto &status = receiver::status;
+                auto *wifi = wifi::global_wifi_component;
+                char ssid[wifi::SSID_BUFFER_SIZE];
+                char ip[network::IP_ADDRESS_BUFFER_SIZE] = "";
+                for (const auto &address : wifi->wifi_sta_ip_addresses()) {
+                  if (address.is_ip4()) {
+                    address.str_to(ip);
+                    break;
+                  }
+                }
+                status.body = receiver::status_json(wifi->wifi_ssid_to(ssid), wifi->wifi_rssi(), ip,
+                                                    uint32_t(id(uptime_s).state), App.get_build_time(),
+                                                    id(noise_floor).state, receiver::heard.last_hour(millis()));
+                status.signature = receiver::sign(id(receiver_key), status.body);
+            - script.execute: send_status
   # Positions for the live map, in one post every few seconds rather than one for each packet
   - interval: 3s
     then:
-      - lambda: |-
-          auto &positions = receiver::positions;
-          if (positions.busy || positions.waiting.empty() || !wifi::global_wifi_component->is_connected())
-            return;
-          positions.busy = true;
-          positions.body = receiver::take_positions();
-          positions.signature = receiver::sign(id(receiver_key), positions.body);
-          id(upload_positions).execute();
+      - if:
+          condition:
+            and:
+              - not:
+                  script.is_running: upload_positions
+              - wifi.connected:
+              - lambda: return !receiver::positions.waiting.empty();
+          then:
+            - lambda: |-
+                auto &positions = receiver::positions;
+                positions.body = receiver::take_positions();
+                positions.signature = receiver::sign(id(receiver_key), positions.body);
+            - script.execute: upload_positions
 
 # The Worker refuses a device list request whose time is far out, so the first fetch waits for the clock. Later
 # syncs don't always fire on_time_sync, so the list is also fetched every 15 minutes and whenever Wi-Fi reconnects:
@@ -551,12 +560,12 @@ script:
                     ESP_LOGW("receiver", "Worker answered %d for positions: %s", response->status_code,
                              body.c_str());
                   }
-                  receiver::positions.busy = false;
           on_error:
             then:
-              - lambda: |-
-                  ESP_LOGW("receiver", "Posting positions failed; they are dropped");
-                  receiver::positions.busy = false;
+              - logger.log:
+                  level: WARN
+                  tag: receiver
+                  format: Posting positions failed; they are dropped
   - id: send_status
     then:
       - http_request.post:
@@ -571,12 +580,12 @@ script:
               - lambda: |-
                   if (response->status_code != 204)
                     ESP_LOGW("receiver", "Worker answered %d for the status: %s", response->status_code, body.c_str());
-                  receiver::status.busy = false;
           on_error:
             then:
-              - lambda: |-
-                  ESP_LOGW("receiver", "Posting the status failed");
-                  receiver::status.busy = false;
+              - logger.log:
+                  level: WARN
+                  tag: receiver
+                  format: Posting the status failed
   - id: upload_flight
     then:
       - http_request.post:

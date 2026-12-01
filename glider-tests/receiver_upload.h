@@ -72,7 +72,6 @@ inline Upload upload;
 struct Positions {
   static constexpr size_t MAX_WAITING = 40;
   std::vector<std::string> waiting;
-  bool busy{false};
   std::string body;
   std::string signature;
 };
@@ -502,7 +501,6 @@ inline Heard heard;
 
 /// The status report in progress
 struct StatusReport {
-  bool busy{false};
   std::string body;
   std::string signature;
 };

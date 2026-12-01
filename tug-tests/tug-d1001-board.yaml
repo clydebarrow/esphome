@@ -79,7 +79,8 @@ output:
     id: backlight_output
     pin: 14
     frequency: 1220Hz
-    min_power: 15%
+    # The dimmed backlight (tug-d1001.yaml)
+    min_power: 5%
 
 light:
   - platform: monochromatic

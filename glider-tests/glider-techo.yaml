@@ -159,10 +159,6 @@ globals:
   - id: deadline_ms
     type: uint32_t
     initial_value: "0"
-  # When the status page was shown, for going back to the traffic page
-  - id: page_ms
-    type: uint32_t
-    initial_value: "0"
   # Battery checks in a row below the cutoff
   - id: low_count
     type: uint8_t
@@ -250,7 +246,7 @@ binary_sensor:
                 condition:
                   lambda: return id(message) == 0;
                 then:
-                  - lambda: id(page_ms) = millis();
+                  - script.execute: status_timeout
                   - display.page.show: !lambda |-
                       return id(epd).get_active_page() == id(page_traffic) ? id(page_status) : id(page_traffic);
                   - script.execute: redraw
@@ -318,6 +314,16 @@ script:
       - lambda: id(message) = 0;
       - display.page.show: page_traffic
       - script.execute: redraw
+  # The status page goes back to the traffic page after 30 s; each touch starts the time again
+  - id: status_timeout
+    mode: restart
+    then:
+      - delay: 30s
+      - if:
+          condition:
+            lambda: return id(message) == 0 && id(epd).get_active_page() == id(page_status);
+          then:
+            - script.execute: show_traffic
   # Shows the message page and redraws it, for the seconds left, until the deadline
   # Stopped with its caller, so that a new start sets a new deadline
   - id: countdown
@@ -643,16 +649,6 @@ interval:
             - delay: 60ms
             - output.turn_off: led_green
             - output.turn_off: led_red
-  - interval: 1s
-    then:
-      # The status page goes back to the traffic page after 30 s
-      - if:
-          condition:
-            lambda: |-
-              return id(message) == 0 && id(epd).get_active_page() == id(page_status) &&
-                     millis() - id(page_ms) > 30000;
-          then:
-            - script.execute: show_traffic
   # Power off before the battery is exhausted, after three low readings in a row
   - interval: 10s
     then:

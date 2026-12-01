@@ -42,6 +42,8 @@ esphome:
     - relay_firmware.h
   on_boot:
     - lambda: |-
+        // Until the speed says flying (binary_sensor flying); on the bench, from the start
+        id(flarm).set_listening(${flarm_on_ground});
         // Back to LoRa before each packet the tug sends; held there a while for an answer, unless it was broadcast
         relay_radio::before_lora_send = [](uint16_t destination) {
           id(flarm).hold_lora(destination == relay_radio::BROADCAST ? 0 : 5000);
@@ -85,14 +87,6 @@ http_request:
   timeout: 10s
 
 globals:
-  # Flying, from the GNSS speed: FLARM is listened for only then
-  - id: flying
-    type: bool
-    initial_value: "false"
-  # Seconds the speed has been past the takeoff or landing speed, towards changing flying
-  - id: flying_change_s
-    type: uint8_t
-    initial_value: "0"
   # When the Wi-Fi window started: at boot, or when the tug last asked
   - id: wifi_window_start
     type: uint32_t
@@ -211,12 +205,35 @@ uart:
 gps:
   id: gnss
   uart_id: gnss_uart
-  update_interval: 10s
+  # Each second, for the speed that decides flying
+  update_interval: 1s
   # For the lambdas below
   field_age: true
   satellites:
     id: gnss_satellites
     name: GNSS satellites
+  speed:
+    id: gnss_speed
+
+# Flying: above 40 kt for 5 s, as the tug's logger takes off; landed: below 30 kt for 10 s. FLARM is listened for
+# only while flying.
+binary_sensor:
+  - platform: analog_threshold
+    id: flying
+    sensor_id: gnss_speed
+    threshold:
+      # In km/h
+      upper: 74.08
+      lower: 55.56
+    filters:
+      - delayed_on: 5s
+      - delayed_off: 10s
+    on_state:
+      - logger.log:
+          tag: flarm
+          format: "%s"
+          args: ['x ? "Flying: listening for FLARM" : "Landed: LoRa only"']
+      - lambda: id(flarm).set_listening(x || ${flarm_on_ground});
 
 time:
   - platform: gps
@@ -242,20 +259,20 @@ interval:
   - interval: 1min
     then:
       - script.execute: check_firmware
-      - lambda: |-
-          auto *wifi = wifi::global_wifi_component;
-          if (wifi->is_disabled() || App.get_loop_component_start_time() - id(wifi_window_start) < 5 * 60 * 1000)
-            return;
-          if (relay_firmware::check.busy) {
-            ESP_LOGI("firmware", "Keeping Wi-Fi on while the firmware is checked or installed");
-            return;
-          }
-          if (api::global_api_server->is_connected()) {
-            ESP_LOGI("firmware", "Keeping Wi-Fi on while the API is connected");
-            return;
-          }
-          ESP_LOGI("firmware", "Turning Wi-Fi off until the next start");
-          wifi->disable();
+      # Not while the firmware is checked or installed, or while the API is connected for logs
+      - if:
+          condition:
+            and:
+              - wifi.enabled:
+              - not: api.connected
+              - lambda: |-
+                  return App.get_loop_component_start_time() - id(wifi_window_start) >= 5 * 60 * 1000 &&
+                         !relay_firmware::check.busy;
+          then:
+            - logger.log:
+                tag: firmware
+                format: Turning Wi-Fi off until the next start
+            - wifi.disable:
   # The tug asked for Wi-Fi: a new 5-minute window, with a firmware check
   - interval: 1s
     then:
@@ -266,13 +283,18 @@ interval:
             - lambda: |-
                 id(wifi_requested) = false;
                 id(wifi_window_start) = App.get_loop_component_start_time();
-                auto *wifi = wifi::global_wifi_component;
-                if (wifi->is_disabled()) {
-                  ESP_LOGI("firmware", "Turning Wi-Fi on for 5 minutes, as the tug asked");
-                  wifi->enable();
-                } else {
-                  ESP_LOGI("firmware", "Wi-Fi is on; 5 more minutes, as the tug asked");
-                }
+            - if:
+                condition:
+                  wifi.enabled:
+                then:
+                  - logger.log:
+                      tag: firmware
+                      format: Wi-Fi is on; 5 more minutes, as the tug asked
+                else:
+                  - logger.log:
+                      tag: firmware
+                      format: Turning Wi-Fi on for 5 minutes, as the tug asked
+                  - wifi.enable:
             # Connecting runs the check; with Wi-Fi already connected, check now
             - if:
                 condition:
@@ -314,20 +336,6 @@ interval:
             id(board_led).turn_on();
           } else {
             id(board_led).turn_off();
-          }
-          // Flying: above 40 kt for 5 s, as the tug's logger takes off; landed: below 30 kt for 10 s
-          {
-            const float knots = (fix.flags & relay_fix::FLAG_SPEED) != 0 ? fix.speed_cms / 100.0f * 3600.0f / 1852.0f
-                                                                         : 0.0f;
-            const bool towards = id(flying) ? knots < 30.0f : knots > 40.0f;
-            id(flying_change_s) = towards ? id(flying_change_s) + 1 : 0;
-            if (id(flying_change_s) >= (id(flying) ? 10 : 5)) {
-              id(flying) = !id(flying);
-              id(flying_change_s) = 0;
-              ESP_LOGI("flarm", "%s: %s", id(flying) ? "Flying" : "Landed",
-                       id(flying) ? "listening for FLARM" : "LoRa only");
-            }
-            id(flarm).set_listening(id(flying) || ${flarm_on_ground});
           }
           // Addressed as basic_addressing does: destination, then source, little endian. To the tug's address once
           // it has been learned from the tug's own packets (it comes from its tug file), and to broadcast before then;
