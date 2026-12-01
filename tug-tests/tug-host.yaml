@@ -20,9 +20,6 @@ host:
 
 network:
 
-# Nothing to connect to here, and it would be offered to Home Assistant on the network
-api: !remove
-
 logger:
   level: DEBUG
   logs:

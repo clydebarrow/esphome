@@ -199,6 +199,19 @@ static void airfields_from_json(JsonArray list, std::vector<Airfield> &out) {
   }
 }
 
+static void wifi_networks_from_json(JsonObject root, Provisioning &out) {
+  out.has_wifi_networks = root["wifi_networks"].is<JsonArray>();
+  out.wifi_networks.clear();
+  out.wifi_networks_updated = root["wifi_networks_updated"] | "";
+  for (JsonObject item : root["wifi_networks"].as<JsonArray>()) {
+    WifiNetwork network;
+    network.ssid = item["ssid"] | "";
+    network.password = item["password"] | "";
+    network.priority = item["priority"] | 10;
+    out.wifi_networks.push_back(std::move(network));
+  }
+}
+
 bool parse_airfields(const std::string &text, Provisioning &out) {
   bool valid = false;
   json::parse_json(text, [&](JsonObject root) -> bool {
@@ -206,6 +219,7 @@ bool parse_airfields(const std::string &text, Provisioning &out) {
       return false;
     out.field_elevation_ft = root["field_elevation_ft"];
     airfields_from_json(root["airfields"], out.airfields);
+    wifi_networks_from_json(root, out);
     valid = true;
     return true;
   });
@@ -223,6 +237,7 @@ bool parse_provisioning(const std::string &text, Provisioning &out) {
     out.upload_key = root["flight_upload_key"] | "";
     out.lora_address = root["lora"]["address"] | 0;
     out.lora_key = root["lora"]["key"] | "";
+    wifi_networks_from_json(root, out);
     valid = !out.tug_registration.empty() && !out.upload_url.empty() && !out.upload_key.empty();
     return true;
   });

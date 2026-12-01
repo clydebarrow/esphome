@@ -6,8 +6,7 @@ substitutions:
   skyecho_time_port: "7070"
 
 packages:
-  # First, so that the screens' fast_connect: false wins
-  bench_wifi: !include bench-wifi.yaml
+  bench: !include bench.yaml
   tug: !include tug-d1001.yaml
   actions: !include tug-d1001-actions.yaml
 

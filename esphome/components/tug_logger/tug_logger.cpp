@@ -344,9 +344,11 @@ bool TugLogger::start_store_() {
   this->card_ok_ = true;
   this->provisioned_ = this->store_.load_provisioning(this->provisioning_);
   if (this->provisioned_) {
+    this->apply_wifi_networks_(this->provisioning_);
     // The list last fetched from the Worker is newer than the tug file's
     if (this->store_.load_airfields(this->provisioning_)) {
       ESP_LOGI(TAG, "%zu airfields from the Worker", this->provisioning_.airfields.size());
+      this->apply_wifi_networks_(this->provisioning_);
     }
     this->detector_.set_field_elevation_ft(this->provisioning_.field_elevation_ft);
     this->store_.set_default_field_elevation_ft(this->provisioning_.field_elevation_ft);
@@ -590,6 +592,28 @@ void TugLogger::apply_fetched_airfields_() {
   this->detector_.set_field_elevation_ft(this->provisioning_.field_elevation_ft);
   this->store_.set_default_field_elevation_ft(this->provisioning_.field_elevation_ft);
   ESP_LOGI(TAG, "%zu airfields fetched", this->provisioning_.airfields.size());
+  this->apply_wifi_networks_(this->fetched_);
+}
+
+// Each list is taken only if it is newer than the one held
+void TugLogger::apply_wifi_networks_(const Provisioning &source) {
+#ifdef USE_TUG_LOGGER_WIFI_NETWORKS
+  if (this->wifi_networks_ == nullptr || !source.has_wifi_networks)
+    return;
+  wifi_networks::DeploymentList list{};
+  if (!wifi_networks::set_deployment_updated(list, source.wifi_networks_updated.c_str()))
+    return;
+  for (const WifiNetwork &network : source.wifi_networks) {
+    if (const char *error =
+            wifi_networks::add_deployment_network(list, network.ssid.data(), network.ssid.size(),
+                                                  network.password.data(), network.password.size(), network.priority)) {
+      ESP_LOGW(TAG, "Wi-Fi network " LOG_SECRET("'%s'") " left out: %s", network.ssid.c_str(), error);
+    }
+  }
+  if (this->wifi_networks_->set_deployment_networks(list)) {
+    ESP_LOGI(TAG, "Wi-Fi networks updated %s", list.updated);
+  }
+#endif
 }
 
 void TugLogger::save_flight_() {

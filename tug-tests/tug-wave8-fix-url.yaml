@@ -7,6 +7,7 @@ substitutions:
 
 packages:
   tug: !include tug-wave8-lora.yaml
+  bench: !include bench.yaml
 
 esphome:
   on_boot:

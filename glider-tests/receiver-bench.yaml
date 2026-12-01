@@ -1,0 +1,18 @@
+# For bench and test receivers only: the API, Home Assistant's clock, and the Wi-Fi networks from the my-devices
+# directory next to the worktrees, so a receiver on the bench joins them before it is set up. Builds for use have none
+# of these.
+wifi:
+  networks: !include ../../../my-devices/wifi-networks.yaml
+
+# Nothing normally connects to the API, so it doesn't restart for that
+api:
+  reboot_timeout: 0s
+  # The key is encryption_key in my-devices/secrets.yaml
+  encryption: !include ../../../my-devices/api-encryption.yaml
+
+time:
+  # Home Assistant's clock, where it is connected: NTP may be blocked on the receiver's network
+  - platform: homeassistant
+    id: ha_time
+    on_time_sync:
+      - script.execute: fetch_devices

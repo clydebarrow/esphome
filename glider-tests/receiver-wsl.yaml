@@ -11,12 +11,14 @@
 # - Posts each tow from a known tug (tug_logger's upload link, through its relay) to the Worker with the tug's own
 #   signature, and answers the tug with the Worker's status. A tug's firmware check is posted the same way, and the
 #   answer says whether there is an update and when it was built.
-# The receiver's key, the Worker's address and the club's name come from the dashboard: in the Worker's Admin, add a
-# receiver and save its file here as receiver-ywck.yaml (or change the name below). It holds the key, so it is not
-# committed. For bench tests against `npx wrangler dev --ip 0.0.0.0`, set worker_url to http://<its address>:8787.
+# The build holds no key, Worker address or Wi-Fi network, so one build serves every deployment. The receiver's key and
+# Worker address are written over USB by the Worker's receiver set-up page (receiver_identity), which can also give it
+# Wi-Fi networks; the Worker's device list then gives the club's name and the deployment's networks. Until it has a
+# key, the receiver posts and fetches nothing, and logs "Not set up" every minute. For bench tests against
+# `npx wrangler dev --ip 0.0.0.0`, set it up with the URL http://<its address>:8787. receiver-bench.yaml adds the API
+# and the bench's Wi-Fi networks.
 packages:
   radio: !include radio.yaml
-  receiver: !include receiver-ywck.yaml
 
 esphome:
   name: glider-receiver
@@ -42,7 +44,7 @@ esphome:
               ESP_LOGI("receiver", "%s takeoff: %u at %.6f,%.6f %dm, rssi %.0f snr %.1f", glider.name.c_str(),
                        (unsigned) takeoff.takeoff, takeoff.lat, takeoff.lon, takeoff.alt_m, meta.rssi, meta.snr);
               takeoff_time = takeoff.takeoff;
-              body = receiver::takeoff_json("${club_name}", glider, takeoff);
+              body = receiver::takeoff_json(id(identity).get_club_name().c_str(), glider, takeoff);
             } else if (summary.decode(buf, len)) {
               ESP_LOGI("receiver",
                        "%s summary: takeoff %u at %.6f,%.6f %dm, landing %u at %.6f,%.6f %dm, rssi %.0f snr %.1f",
@@ -50,7 +52,7 @@ esphome:
                        summary.takeoff_alt_m, (unsigned) summary.landing, summary.landing_lat, summary.landing_lon,
                        summary.landing_alt_m, meta.rssi, meta.snr);
               takeoff_time = summary.takeoff;
-              body = receiver::flight_json("${club_name}", glider, summary);
+              body = receiver::flight_json(id(identity).get_club_name().c_str(), glider, summary);
             } else {
               ESP_LOGW("receiver", "%s: unexpected packet of %zu bytes", glider.name.c_str(), len);
               return;
@@ -59,8 +61,8 @@ esphome:
               ESP_LOGI("receiver", "%s: an upload is running; the glider will send it again", glider.name.c_str());
               return;
             }
-            if (!wifi::global_wifi_component->is_connected()) {
-              ESP_LOGW("receiver", "%s: no Wi-Fi, so not uploaded or acknowledged", glider.name.c_str());
+            if (!wifi::global_wifi_component->is_connected() || !id(identity).is_set()) {
+              ESP_LOGW("receiver", "%s: no Wi-Fi or not set up, so not uploaded or acknowledged", glider.name.c_str());
               return;
             }
             auto &upload = receiver::upload;
@@ -69,7 +71,7 @@ esphome:
             upload.takeoff = takeoff_time;
             upload.is_takeoff = is_takeoff;
             upload.body = std::move(body);
-            upload.signature = receiver::sign(id(receiver_key), upload.body);
+            upload.signature = receiver::sign(id(identity).get_key(), upload.body);
             ESP_LOGD("receiver", "Posting %s", upload.body.c_str());
             id(upload_flight).execute();
           };
@@ -95,8 +97,8 @@ esphome:
             tow.busy = true;
             tow.tug = tug;
             receiver::tow_upload = std::move(tow);
-            if (!wifi::global_wifi_component->is_connected()) {
-              ESP_LOGW("receiver", "%s: no Wi-Fi, so the %s is not posted", tug.name.c_str(), what);
+            if (!wifi::global_wifi_component->is_connected() || !id(identity).is_set()) {
+              ESP_LOGW("receiver", "%s: no Wi-Fi or not set up, so the %s is not posted", tug.name.c_str(), what);
               receiver::answer_unreached();
               receiver::tow_upload.busy = false;
               return;
@@ -254,18 +256,21 @@ packet_interface:
           fragmentation:
             max_packet_size: 512
 
+# The networks come from wifi_networks: those set up over USB, then the Worker's list
 wifi:
-  networks: !include ../../../my-devices/wifi-networks.yaml
+  # wifi_networks orders the networks by priority, which fast_connect would bypass
+  fast_connect: false
   # Skipped until the clock is set; the first clock sync fetches it then
   on_connect:
     - script.execute: fetch_devices
 
-# Logs and updates over Wi-Fi, as the receiver is mounted on a pole. Nothing normally connects to the API, so it
-# doesn't restart for that; Wi-Fi's own reboot_timeout still restarts it if the network is lost.
-api:
-  reboot_timeout: 0s
-  # The key is encryption_key in my-devices/secrets.yaml
-  encryption: !include ../../../my-devices/api-encryption.yaml
+wifi_networks:
+  id: wifi_networks_hub
+
+# The key and Worker URL, kept in flash, and the club name from the device list
+receiver_identity:
+  id: identity
+  wifi_networks_id: wifi_networks_hub
 
 # On the local network with `esphome upload`, or from anywhere through the Worker: publish the .ota.bin in Admin, and
 # the receiver installs it at its next check (an hour after it starts and every hour, or the Check firmware button)
@@ -278,12 +283,6 @@ http_request:
   # Checks the Worker's certificate against the built-in CA bundle; plain http to wrangler dev ignores this
   verify_ssl: true
   timeout: 5s
-
-globals:
-  # The secret of the receiver's device key in the Worker: it may post for any glider, and fetch the device list
-  - id: receiver_key
-    type: std::string
-    initial_value: '"${receiver_key}"'
 
 button:
   - platform: template
@@ -355,7 +354,7 @@ interval:
               - not:
                   script.is_running: send_status
               - wifi.connected:
-              - lambda: return receiver::clock_set();
+              - lambda: return id(identity).is_set() && receiver::clock_set();
           then:
             - lambda: |-
                 auto &status = receiver::status;
@@ -371,7 +370,7 @@ interval:
                 status.body = receiver::status_json(wifi->wifi_ssid_to(ssid), wifi->wifi_rssi(), ip,
                                                     uint32_t(id(uptime_s).state), App.get_build_time(),
                                                     id(noise_floor).state, receiver::heard.last_hour(millis()));
-                status.signature = receiver::sign(id(receiver_key), status.body);
+                status.signature = receiver::sign(id(identity).get_key(), status.body);
             - script.execute: send_status
   # Positions for the live map, in one post every few seconds rather than one for each packet
   - interval: 3s
@@ -382,12 +381,12 @@ interval:
               - not:
                   script.is_running: upload_positions
               - wifi.connected:
-              - lambda: return !receiver::positions.waiting.empty();
+              - lambda: return id(identity).is_set() && !receiver::positions.waiting.empty();
           then:
             - lambda: |-
                 auto &positions = receiver::positions;
                 positions.body = receiver::take_positions();
-                positions.signature = receiver::sign(id(receiver_key), positions.body);
+                positions.signature = receiver::sign(id(identity).get_key(), positions.body);
             - script.execute: upload_positions
 
 # The Worker refuses a device list request whose time is far out, so the first fetch waits for the clock. Later
@@ -396,11 +395,6 @@ interval:
 time:
   - platform: sntp
     id: sntp_time
-    on_time_sync:
-      - script.execute: fetch_devices
-  # Home Assistant too, where it is connected: NTP may be blocked on the receiver's network
-  - platform: homeassistant
-    id: ha_time
     on_time_sync:
       - script.execute: fetch_devices
 
@@ -414,16 +408,16 @@ script:
           condition:
             lambda: |-
               // Without the clock, the request is still sent: the Worker refuses it, and its answer sets the clock
-              return receiver::devices.busy || !wifi::global_wifi_component->is_connected();
+              return receiver::devices.busy || !wifi::global_wifi_component->is_connected() || !id(identity).is_set();
           then:
             - script.stop: fetch_devices
       - lambda: |-
           auto &devices = receiver::devices;
           devices.busy = true;
           devices.body = receiver::devices_request_json();
-          devices.signature = receiver::sign(id(receiver_key), devices.body);
+          devices.signature = receiver::sign(id(identity).get_key(), devices.body);
       - http_request.post:
-          url: ${worker_url}/api/receiver/devices
+          url: !lambda return id(identity).url_for("/api/receiver/devices");
           request_headers:
             Content-Type: application/json
             X-Signature: !lambda return receiver::devices.signature.c_str();
@@ -452,6 +446,7 @@ script:
                     return;
                   }
                   auto doc = json::parse_json(body);
+                  id(identity).apply_device_list(doc.as<JsonObject>());
                   std::vector<std::string> notes;
                   size_t glider_count = receiver::apply_device_list(
                       *id(gliders), receiver::pool_gliders, doc["gliders"].as<JsonArray>(), "Glider",
@@ -486,16 +481,17 @@ script:
     then:
       - if:
           condition:
-            lambda: return receiver::firmware.busy || !wifi::global_wifi_component->is_connected();
+            lambda: |-
+              return receiver::firmware.busy || !wifi::global_wifi_component->is_connected() || !id(identity).is_set();
           then:
             - script.stop: check_firmware
       - lambda: |-
           auto &firmware = receiver::firmware;
           firmware.busy = true;
           firmware.body = receiver::firmware_check_json(App.get_build_time());
-          firmware.signature = receiver::sign(id(receiver_key), firmware.body);
+          firmware.signature = receiver::sign(id(identity).get_key(), firmware.body);
       - http_request.post:
-          url: ${worker_url}/api/firmware/check
+          url: !lambda return id(identity).url_for("/api/firmware/check");
           request_headers:
             Content-Type: application/json
             X-Signature: !lambda return receiver::firmware.signature.c_str();
@@ -545,7 +541,7 @@ script:
   - id: upload_positions
     then:
       - http_request.post:
-          url: ${worker_url}/api/positions
+          url: !lambda return id(identity).url_for("/api/positions");
           request_headers:
             Content-Type: application/json
             X-Signature: !lambda return receiver::positions.signature.c_str();
@@ -569,7 +565,7 @@ script:
   - id: send_status
     then:
       - http_request.post:
-          url: ${worker_url}/api/receiver/status
+          url: !lambda return id(identity).url_for("/api/receiver/status");
           request_headers:
             Content-Type: application/json
             X-Signature: !lambda return receiver::status.signature.c_str();
@@ -590,7 +586,7 @@ script:
     then:
       - http_request.post:
           url: !lambda |-
-            return std::string("${worker_url}") + (receiver::upload.is_takeoff ? "/api/takeoffs" : "/api/flights");
+            return id(identity).url_for(receiver::upload.is_takeoff ? "/api/takeoffs" : "/api/flights");
           request_headers:
             Content-Type: application/json
             X-Signature: !lambda return receiver::upload.signature.c_str();
@@ -629,7 +625,7 @@ script:
   - id: upload_tow
     then:
       - http_request.post:
-          url: ${worker_url}/api/tows
+          url: !lambda return id(identity).url_for("/api/tows");
           request_headers:
             Content-Type: application/json
             X-Signature: !lambda return receiver::tow_upload.signature.c_str();
@@ -654,7 +650,7 @@ script:
   - id: upload_firmware_check
     then:
       - http_request.post:
-          url: ${worker_url}/api/firmware/check
+          url: !lambda return id(identity).url_for("/api/firmware/check");
           request_headers:
             Content-Type: application/json
             X-Signature: !lambda return receiver::tow_upload.signature.c_str();

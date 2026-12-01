@@ -1,0 +1,11 @@
+# For bench and test builds only: the API, and the Wi-Fi networks from the my-devices directory next to the
+# worktrees, so the board joins them without first being given a network. Builds for use have neither.
+# The API key is in secrets.yaml next to this file, which is not committed:
+# tug_api_key: "$(openssl rand -base64 32)"
+api:
+  reboot_timeout: 0s
+  encryption:
+    key: !secret tug_api_key
+
+wifi:
+  networks: !include ../../../my-devices/wifi-networks.yaml

@@ -12,6 +12,8 @@ DOMAIN = "wifi_networks"
 
 CONF_MAX_NETWORKS = "max_networks"
 CONF_SKYECHO_ID = "skyecho_id"
+# As DEPLOYMENT_MAX in deployment.h
+DEPLOYMENT_MAX = 8
 
 wifi_networks_ns = cg.esphome_ns.namespace("wifi_networks")
 WifiNetworks = wifi_networks_ns.class_("WifiNetworks", cg.Component)
@@ -35,8 +37,8 @@ def _final_validate(config: ConfigType) -> ConfigType:
     fast_connect = fv.full_config.get()[wifi.DOMAIN].get(CONF_FAST_CONNECT, {})
     if fast_connect.get(CONF_ENABLED):
         raise cv.Invalid(f"{DOMAIN} needs 'fast_connect: false' in the wifi block")
-    # The saved networks go in the wifi component's list with the configured ones
-    wifi.request_runtime_networks(config[CONF_MAX_NETWORKS])
+    # The saved and deployment networks go in the wifi component's list with the configured ones
+    wifi.request_runtime_networks(config[CONF_MAX_NETWORKS] + DEPLOYMENT_MAX)
     return config
 
 

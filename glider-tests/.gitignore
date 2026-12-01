@@ -5,3 +5,7 @@ __pycache__
 /tracker*.yaml
 /receiver-*.yaml
 !/receiver-wsl.yaml
+!/receiver-bench.yaml
+!/receiver-seed.yaml
+!/receiver-transition.yaml
+!/receiver-ydfd-transition.yaml

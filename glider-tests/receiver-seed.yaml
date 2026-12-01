@@ -1,0 +1,7 @@
+# The key, Worker URL and Wi-Fi networks built into a transition build, from the substitutions of the receiver file
+# from the Worker's Admin (receiver_key, worker_url) and the my-devices networks. Included by receiver-transition.yaml
+# and receiver-ydfd-transition.yaml.
+receiver_identity:
+  seed_key: ${receiver_key}
+  seed_url: ${worker_url}
+  seed_networks: !include ../../../my-devices/wifi-networks.yaml

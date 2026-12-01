@@ -206,6 +206,51 @@ TEST(TugTowRecord, ReadsTheLoraAddressAndKey) {
   EXPECT_EQ(settings.lora_key, "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f");
 }
 
+TEST(TugTowRecord, ReadsTheWifiNetworksInTheFile) {
+  Provisioning settings;
+  ASSERT_TRUE(parse_provisioning(
+      R"({"tug":{"registration":"VH-TUG"},"flight_upload_url":"u","flight_upload_key":"k",)"
+      R"("wifi_networks":[{"ssid":"WGC","password":"secret12","priority":20},{"ssid":"Open","password":""}],)"
+      R"("wifi_networks_updated":"2026-12-01T01:23:45Z"})",
+      settings));
+  ASSERT_TRUE(settings.has_wifi_networks);
+  EXPECT_EQ(settings.wifi_networks_updated, "2026-12-01T01:23:45Z");
+  ASSERT_EQ(settings.wifi_networks.size(), 2u);
+  EXPECT_EQ(settings.wifi_networks[0].ssid, "WGC");
+  EXPECT_EQ(settings.wifi_networks[0].password, "secret12");
+  EXPECT_EQ(settings.wifi_networks[0].priority, 20);
+  EXPECT_EQ(settings.wifi_networks[1].ssid, "Open");
+  EXPECT_EQ(settings.wifi_networks[1].password, "");
+  EXPECT_EQ(settings.wifi_networks[1].priority, 10);
+}
+
+TEST(TugTowRecord, AFileWithoutWifiNetworksHasNone) {
+  Provisioning settings;
+  ASSERT_TRUE(parse_provisioning(R"({"tug":{"registration":"VH-TUG"},"flight_upload_url":"u","flight_upload_key":"k"})",
+                                 settings));
+  EXPECT_FALSE(settings.has_wifi_networks);
+  EXPECT_TRUE(settings.wifi_networks.empty());
+}
+
+TEST(TugTowRecord, ReadsTheWorkersWifiNetworks) {
+  Provisioning settings;
+  ASSERT_TRUE(parse_airfields(R"({"field_elevation_ft":1500,"airfields":[],)"
+                              R"("wifi_networks":[{"ssid":"WGC","password":"secret12","priority":10}],)"
+                              R"("wifi_networks_updated":"2026-12-01T01:23:45Z"})",
+                              settings));
+  ASSERT_TRUE(settings.has_wifi_networks);
+  ASSERT_EQ(settings.wifi_networks.size(), 1u);
+  EXPECT_EQ(settings.wifi_networks_updated, "2026-12-01T01:23:45Z");
+  // An empty list is a list: the admin removed every network
+  ASSERT_TRUE(parse_airfields(R"({"field_elevation_ft":1500,"airfields":[],"wifi_networks":[],)"
+                              R"("wifi_networks_updated":"2026-12-02T00:00:00Z"})",
+                              settings));
+  EXPECT_TRUE(settings.has_wifi_networks);
+  EXPECT_TRUE(settings.wifi_networks.empty());
+  ASSERT_TRUE(parse_airfields(R"({"field_elevation_ft":1500,"airfields":[]})", settings));
+  EXPECT_FALSE(settings.has_wifi_networks);
+}
+
 TEST(TugTowRecord, RefusesAnIncompleteProvisioningFile) {
   Provisioning settings;
   EXPECT_FALSE(parse_provisioning(R"({"tug":{"registration":"VH-TUG"}})", settings));

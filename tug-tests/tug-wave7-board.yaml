@@ -21,9 +21,6 @@ psram:
 preferences:
   flash_write_interval: 1min
 
-api:
-  reboot_timeout: 0s
-
 ota:
   - platform: esphome
 

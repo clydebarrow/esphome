@@ -80,6 +80,13 @@ struct TowRecord {
   TowDetails details;
 };
 
+/// A Wi-Fi network from the deployment's list in the Worker; a higher priority is tried first.
+struct WifiNetwork {
+  std::string ssid;
+  std::string password;
+  int priority{10};
+};
+
 /// The tug's own settings, from the file the Worker's admin page gives for it.
 struct Provisioning {
   std::string organisation;
@@ -94,6 +101,11 @@ struct Provisioning {
   /// before the dashboard gave them
   uint16_t lora_address{0};
   std::string lora_key;
+  /// The deployment's Wi-Fi networks, from the tug file or the Worker, and when that list was last changed ("" for
+  /// never); has_wifi_networks is false if the text had no list
+  std::vector<WifiNetwork> wifi_networks;
+  std::string wifi_networks_updated;
+  bool has_wifi_networks{false};
 };
 
 enum class ConfirmResult : uint8_t {
@@ -120,6 +132,7 @@ UploadResult classify_status(int status);
 /// The body of POST /api/tows: the height above the field, and the altitude above mean sea level.
 std::string tow_to_upload_json(const TowRecord &record, const std::string &tug_registration);
 /// Reads the Worker's answer to POST /api/airfields, as the airfields file holds it, into out. False if not valid.
+/// The Wi-Fi networks in it, if any, replace those in out.
 bool parse_airfields(const std::string &text, Provisioning &out);
 /// Parses the provisioning file; false if it lacks the tug's registration, upload URL or key.
 bool parse_provisioning(const std::string &text, Provisioning &out);

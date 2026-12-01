@@ -13,20 +13,22 @@
 #include <array>
 #include <atomic>
 
+#include "deployment.h"
+
 namespace esphome::wifi_networks {
 
 static constexpr size_t SSID_SIZE = wifi::SSID_BUFFER_SIZE;
 static constexpr size_t PASSWORD_SIZE = 65;
 // Networks of the latest scan that are kept, the strongest of each name
 static constexpr size_t MAX_VISIBLE = 24;
-static constexpr size_t MAX_LISTED = WIFI_NETWORKS_MAX + MAX_VISIBLE;
+static constexpr size_t MAX_LISTED = WIFI_NETWORKS_MAX + DEPLOYMENT_MAX + MAX_VISIBLE;
 
 /// A network for a list to choose from: one that is saved, configured or was seen in the latest scan.
 struct NetworkInfo {
   char ssid[SSID_SIZE];
   int8_t rssi;     // dBm; 0 when not seen in the latest scan
   bool visible;    // seen in the latest scan
-  bool known;      // saved or configured, so it can be joined without a password
+  bool known;      // saved, from the deployment or configured, so it can be joined without a password
   bool saved;      // saved at run time, so it can be forgotten
   bool secured;    // needs a password
   bool skyecho;    // GDL90 data has arrived over it
@@ -49,7 +51,9 @@ struct Status {
 /// Keeps a list of Wi-Fi networks saved at run time, and chooses which to join.
 ///
 /// The station list of the wifi component becomes: the SkyEcho networks (those over which GDL90 data has arrived, and
-/// those named "SkyEcho..."), then the other saved networks, then the networks from the configuration. A SkyEcho is
+/// those named "SkyEcho..."), then the other saved networks, then the deployment's networks (from its Worker), then the
+/// networks from the configuration. With none of these, a placeholder that never matches keeps the wifi component
+/// scanning, so the visible networks are listed. A SkyEcho is
 /// saved only when it is joined by hand, since several may be in range at a launch point. A saved SkyEcho that comes
 /// into range while another network is in use is switched to, at most every 5 minutes. Joining a network by hand keeps
 /// that network until set_automatic(), disconnect() or a restart.
@@ -80,6 +84,11 @@ class WifiNetworks : public Component, public wifi::WiFiScanResultsListener, pub
   }
   /// Removes a saved network.
   void forget(const char *ssid) { this->queue_(CommandType::COMMAND_TYPE_FORGET, ssid, nullptr); }
+  /// Takes the deployment's networks if their stamp is newer than that of the list held, or always with force, and
+  /// keeps them in flash. Returns whether they are taken.
+  bool set_deployment_networks(const DeploymentList &list, bool force = false);
+  /// The newest deployment list, counting one not yet applied
+  DeploymentList get_deployment_networks();
   /// Turns Wi-Fi off until connect(), set_automatic() or a restart.
   void disconnect() { this->queue_(CommandType::COMMAND_TYPE_DISCONNECT, nullptr, nullptr); }
   /// Chooses the network by priority again, turning Wi-Fi on if it was off.
@@ -121,6 +130,9 @@ class WifiNetworks : public Component, public wifi::WiFiScanResultsListener, pub
   };
 
   void queue_(CommandType type, const char *ssid, const char *password);
+  /// Loads the deployment list from flash once; call under lock_
+  void load_deployment_();
+  void apply_deployment_();
   void run_(const Command &command);
   /// Gives the wifi component the station list, and reconnects from the start if restart is set.
   void apply_(bool restart);
@@ -129,12 +141,17 @@ class WifiNetworks : public Component, public wifi::WiFiScanResultsListener, pub
   void mark_skyecho_();
   SavedNetwork *find_saved_(const char *ssid);
   const wifi::WiFiAP *find_configured_(const char *ssid) const;
+  const DeploymentNetwork *find_deployment_(const char *ssid) const;
+  /// Fills ap with a saved, deployment or configured network of that name; false if there is none.
+  bool find_known_(const char *ssid, wifi::WiFiAP &ap) const;
   /// Appends a saved network without a password; nullptr when the list is full.
   SavedNetwork *add_saved_(const char *ssid);
   bool current_is_skyecho_();
 
   ESPPreferenceObject pref_;
   SavedNetworks saved_{};
+  // The deployment's networks as used by the station list
+  DeploymentList deployment_{};
   // The networks of the configuration, as the wifi component had them before setup()
   FixedVector<wifi::WiFiAP> configured_;
   std::array<Visible, MAX_VISIBLE> visible_{};
@@ -156,6 +173,11 @@ class WifiNetworks : public Component, public wifi::WiFiScanResultsListener, pub
   std::array<NetworkInfo, MAX_LISTED> listed_{};
   size_t listed_count_{0};
   Status status_{};
+  ESPPreferenceObject deployment_pref_;
+  // The newest deployment list, which loop() copies to deployment_
+  DeploymentList deployment_latest_{};
+  bool deployment_loaded_{false};
+  std::atomic<bool> deployment_changed_{false};
 };
 
 }  // namespace esphome::wifi_networks

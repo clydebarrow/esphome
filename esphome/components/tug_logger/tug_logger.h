@@ -376,6 +376,7 @@ class TugLogger : public Component
 
   void choose_launch_field_();
   void apply_fetched_airfields_();
+  void apply_wifi_networks_(const Provisioning &source);
   /// The airfield the tug is at, or empty if it is at none on the list
   std::string launch_field_name_;
   // The upload task's fetch, for the main loop to take up

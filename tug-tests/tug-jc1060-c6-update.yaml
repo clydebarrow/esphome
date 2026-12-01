@@ -4,7 +4,7 @@
 
 packages:
   board: !include tug-jc1060-board.yaml
-  bench_wifi: !include bench-wifi.yaml
+  bench: !include bench.yaml
 
 esphome:
   name: tug-c6-update

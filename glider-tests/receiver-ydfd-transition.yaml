@@ -1,0 +1,18 @@
+# One-off build for the test site's receiver (receiver-ydfd), which is on a pole and installs published builds by
+# itself, so that it keeps working when it changes to builds that hold no key, Worker URL or Wi-Fi network.
+#
+# The build is receiver-wsl.yaml with the bench package, as receiver-ydfd-test.yaml has, and that receiver's key,
+# Worker URL and Wi-Fi networks built in. At its first start it saves them to flash, as the Worker's receiver set-up
+# page would; later starts, and later builds, use what is in flash. Use it once:
+# 1. Put the receiver file from the test Worker's Admin here as receiver-ydfd.yaml (git-ignored; it holds the key).
+# 2. Build this file, publish its .ota.bin in the test Worker's Admin, and wait for the receiver to install it.
+# 3. Check in Admin that the receiver still reports its status, then publish the normal receiver-ydfd-test.yaml build.
+# The build holds the key, so it is published only for that one install.
+packages:
+  receiver: !include receiver-wsl.yaml
+  bench: !include receiver-bench.yaml
+  keys: !include receiver-ydfd.yaml
+  seed: !include receiver-seed.yaml
+
+esphome:
+  name: receiver-ydfd

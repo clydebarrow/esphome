@@ -3,6 +3,7 @@
 # stores it; later ones are answered as duplicates, which also leave the queue. The card needs the VH-TEST tug file.
 packages:
   tug: !include tug-wave8-lora.yaml
+  bench: !include bench.yaml
 
 esphome:
   name: tug-wave8-lora-test

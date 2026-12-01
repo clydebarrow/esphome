@@ -46,9 +46,6 @@ esp32_hosted:
   d2_pin: GPIO16
   d3_pin: GPIO17
 
-api:
-  reboot_timeout: 0s
-
 ota:
   - platform: esphome
 
