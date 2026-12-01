@@ -153,7 +153,7 @@ static gdl90Err_t decodePosition(const uint8_t *buffer, gdl90Data_t *out) {
   out->positionReport.category = (emitterCategory_t) buffer[18];
   memccpy(out->positionReport.callsign, buffer + 19, 0, GDL_CALLSIGN_LENGTH);
   out->positionReport.callsign[GDL_CALLSIGN_LENGTH] = 0;
-  out->positionReport.priorityCode = buffer[20] >> 4;
+  out->positionReport.priorityCode = buffer[27] >> 4;
   return GDL90_ERR_NONE;
 }
 

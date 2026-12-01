@@ -147,6 +147,8 @@ class FlarmReceiver : public Component,
   void set_gps_altitude_(float altitude);
   /// With a shared radio: apply or release the FSK profile as listening and holds say
   void share_radio_();
+  /// Clear the fix and the altitude when the GPS has not given them for GPS_FIX_MAX_AGE_MS
+  void age_fix_();
   bool utc_ms_(int64_t &utc_ms) const;
   void hop_();
   void send_position_();
@@ -183,9 +185,10 @@ class FlarmReceiver : public Component,
   float geoid_separation_{0};  // meters from the ellipsoid up to mean sea level
   bool has_position_{false};
   bool gps_fix_{false};
-  float ground_speed_{0};  // meters per second
-  float course_{0};        // degrees true
-  float climb_rate_{0};    // meters per second, from the GPS altitude
+  uint32_t last_fix_ms_{0};  // millis() of the last RMC sentence with a fix, from the UART
+  float ground_speed_{0};    // meters per second
+  float course_{0};          // degrees true
+  float climb_rate_{0};      // meters per second, from the GPS altitude
   bool has_altitude_{false};
   uint32_t last_altitude_ms_{0};
 #ifdef USE_SENSOR

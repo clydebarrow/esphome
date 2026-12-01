@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <numbers>
 
 #include "esphome/core/helpers.h"
 
@@ -305,22 +306,7 @@ static void decrypt_v7(uint8_t *packet, uint32_t timestamp) {
   std::memcpy(packet, words, sizeof(words));
 }
 
-static bool decode_v7(uint8_t *packet, const OwnPosition &own, LegacyTarget &target) {
-  // The key changes every 16 seconds; the packet's time stamp (its low 4 bits) shows whether the sender was in the
-  // same 16 seconds, and if not, the neighboring 16 seconds are tried.
-  uint8_t copy[LEGACY_PACKET_SIZE];
-  std::memcpy(copy, packet, sizeof(copy));
-  decrypt_v7(packet, own.timestamp);
-  int diff = (static_cast<int>(get_bits(packet, 66, 4)) - static_cast<int>(own.timestamp & 0xF) + 16) % 16;
-  if (diff > 8)
-    diff -= 16;
-  if (diff < -2 || diff > 2)
-    return false;
-  if (((own.timestamp + diff) >> 4) != (own.timestamp >> 4)) {
-    std::memcpy(packet, copy, sizeof(copy));
-    decrypt_v7(packet, own.timestamp + diff);
-  }
-
+static void decode_v7_fields(const uint8_t *packet, const OwnPosition &own, LegacyTarget &target) {
   target.stealth = get_bits(packet, 54, 1);
   target.no_track = get_bits(packet, 55, 1);
   target.aircraft_type = std::min<uint32_t>(get_bits(packet, 70, 5), 15);
@@ -339,7 +325,41 @@ static bool decode_v7(uint8_t *packet, const OwnPosition &own, LegacyTarget &tar
   target.speed = static_cast<float>(descale(get_bits(packet, 137, 10), 8, 2, false)) / 10.0f;
   target.climb_rate = static_cast<float>(descale(get_bits(packet, 147, 9), 6, 2, true)) / 10.0f;
   target.course = static_cast<float>(get_bits(packet, 156, 10)) / 2.0f;
-  return true;
+}
+
+static bool decode_v7(uint8_t *packet, const OwnPosition &own, LegacyTarget &target) {
+  // The key changes every 16 seconds. The packet is decrypted with the own period's key and, within 2 seconds of a
+  // change, the neighboring period's; a key counts only if its decrypted time stamp (low 4 bits) is within 2 seconds of
+  // the own time. A wrong key often keeps the time stamp and gives a random place, so of two keys the nearer place
+  // wins.
+  uint8_t copy[LEGACY_PACKET_SIZE];
+  std::memcpy(copy, packet, sizeof(copy));
+  const float cos_lat = std::cos(own.latitude * std::numbers::pi_v<float> / 180.0f);
+  const uint32_t own_period = own.timestamp >> 4;
+  const uint32_t other_period = (own.timestamp - 2) >> 4 != own_period ? own_period - 1 : (own.timestamp + 2) >> 4;
+  float best_distance = INFINITY;
+  const unsigned periods = other_period != own_period ? 2 : 1;
+  for (unsigned i = 0; i != periods; i++) {
+    const uint32_t period = i == 0 ? own_period : other_period;
+    uint8_t candidate[LEGACY_PACKET_SIZE];
+    std::memcpy(candidate, copy, sizeof(candidate));
+    decrypt_v7(candidate, period << 4);
+    const uint32_t sent = (period << 4) | get_bits(candidate, 66, 4);
+    const auto diff = static_cast<int32_t>(sent - own.timestamp);
+    if (diff < -2 || diff > 2)
+      continue;
+    LegacyTarget decoded = target;
+    decode_v7_fields(candidate, own, decoded);
+    const float north = decoded.latitude - own.latitude;
+    const float east = (decoded.longitude - own.longitude) * cos_lat;
+    const float distance = north * north + east * east;
+    if (distance < best_distance) {
+      best_distance = distance;
+      target = decoded;
+      std::memcpy(packet, candidate, sizeof(candidate));
+    }
+  }
+  return best_distance != INFINITY;
 }
 
 bool legacy_decode(uint8_t packet[LEGACY_PACKET_SIZE], const OwnPosition &own, LegacyTarget &target) {

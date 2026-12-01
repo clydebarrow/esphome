@@ -30,7 +30,7 @@ static constexpr uint32_t STORE_RETRY_MS = 5000;
 static constexpr uint32_t FLIGHT_SAVE_MS = 30000;
 static constexpr uint32_t CARD_CHECK_MS = 5000;
 static constexpr uint32_t NETWORK_CHECK_MS = 5000;
-// How long a flight found at start waits for a position before it is closed
+// How long a flight found at start waits for a ground speed before it is closed
 static constexpr uint32_t RESUME_WAIT_MS = 120000;
 static constexpr uint32_t NMEA_MAX_AGE_MS = 5000;
 // A barometer reading older than this is not used
@@ -183,7 +183,12 @@ void TugLogger::start_flight_log_(const char *why, const std::string &tug) {
 
 void TugLogger::flush_flight_log_() {
   this->last_log_flush_ms_ = millis();
-  if (!this->flight_logging_ || this->flight_log_.empty())
+  // With no flight record open the lines have nowhere to go
+  if (!this->flight_logging_) {
+    this->flight_log_.clear();
+    return;
+  }
+  if (this->flight_log_.empty())
     return;
   if (!this->store_.append_flight_log(this->flight_log_)) {
     ESP_LOGW(TAG, "The flight record could not be written");
@@ -196,7 +201,8 @@ void TugLogger::log_sample_(const PositionSample &sample, FlightEvent event) {
   if (event == FlightEvent::FLIGHT_EVENT_TAKEOFF)
     this->start_flight_log_("Takeoff", this->tug_registration());
   if (this->detector_.is_flying() || event == FlightEvent::FLIGHT_EVENT_LANDED) {
-    this->flight_log_ += line;
+    if (this->flight_logging_)
+      this->flight_log_ += line;
     if (event == FlightEvent::FLIGHT_EVENT_LANDED) {
       const FlightSnapshot &flight = this->detector_.flight();
       char summary[192];
@@ -206,7 +212,8 @@ void TugLogger::log_sample_(const PositionSample &sample, FlightEvent event) {
           flight.elapsed_s, flight.max_height_ft, flight.climb_s, this->detector_.to_altitude_ft(flight.max_height_ft),
           flight.approximate ? ", approximate" : "",
           this->detector_.landing_reference_used() ? "; heights from the pressure altitude on the landing roll" : "");
-      this->flight_log_ += summary;
+      if (this->flight_logging_)
+        this->flight_log_ += summary;
       this->flush_flight_log_();
       this->flight_logging_ = false;
       this->store_.end_flight_log();
@@ -651,7 +658,8 @@ void TugLogger::tick_() {
   }
 
   if (this->has_saved_flight_) {
-    if (this->source_ == GpsSource::GPS_SOURCE_NONE && now < RESUME_WAIT_MS) {
+    // Only a valid speed shows whether it is still flying
+    if (!sample.speed_valid && now < RESUME_WAIT_MS) {
       this->check_network_();
       return;
     }

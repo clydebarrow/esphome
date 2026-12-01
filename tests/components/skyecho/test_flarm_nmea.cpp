@@ -3,6 +3,7 @@
 #include <cstring>
 #include <string>
 
+#include "esphome/components/skyecho/flarm.h"
 #include "esphome/components/skyecho/flarm_nmea.h"
 
 namespace esphome::skyecho::testing {
@@ -75,6 +76,29 @@ TEST(SkyEchoFlarmNmea, TargetPlacedRelativeToTheOwnship) {
   const std::string pflau = line_starting(out, "$PFLAU");
   EXPECT_EQ(pflau.substr(0, pflau.find('*')), "$PFLAU,1,0,2,1,0,,0,,,");
   EXPECT_LT(out.find("$PFLAU"), out.find("$PFLAA"));
+}
+
+TEST(SkyEchoFlarmNmea, ParserReadsTheSpeedsInMetersPerSecond) {
+  const gdl90PositionReport_t own = ownship();
+  gdl90PositionReport_t target = target_north(1000, 100);
+  target.verticalSpeed = -2.3f;
+  std::string out;
+  append_flarm_traffic(out, own, &target, 1, ThreatSettings{}, NmeaStatus{true, true, false});
+  FlarmParser parser;
+  FlarmPflaa decoded{};
+  int count = 0;
+  parser.set_pflaa_callback([&](const FlarmPflaa &data) {
+    decoded = data;
+    count++;
+  });
+  parser.process_bytes(reinterpret_cast<const uint8_t *>(out.data()), out.size());
+  ASSERT_EQ(count, 1) << out;
+  ASSERT_TRUE(decoded.ground_speed_valid);
+  EXPECT_FLOAT_EQ(decoded.ground_speed, 30.0f);
+  ASSERT_TRUE(decoded.climb_rate_valid);
+  EXPECT_FLOAT_EQ(decoded.climb_rate, -2.3f);
+  EXPECT_EQ(decoded.relative_north, 1000);
+  EXPECT_EQ(decoded.aircraft_type, 1);
 }
 
 TEST(SkyEchoFlarmNmea, AlarmForAHeadOnTarget) {

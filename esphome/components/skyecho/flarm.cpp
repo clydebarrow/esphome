@@ -6,7 +6,7 @@
 namespace esphome {
 namespace skyecho {
 
-static const char *const TAG = "flarm";
+ESPHOME_LOG_TAG(TAG, "flarm");
 
 void FlarmParser::process_bytes(const uint8_t *data, size_t len) {
   for (size_t i = 0; i != len; i++) {
@@ -373,19 +373,15 @@ bool FlarmParser::parse_pflaa_(const char *sentence) const {
   // Turn rate (reserved, skip)
   skip_field(&pos);
 
-  // Ground speed (optional, in m/s * 10 in newer protocols, or knots in older)
-  data.ground_speed_valid = parse_int(&pos, &val);
-  if (data.ground_speed_valid) {
-    data.ground_speed = static_cast<uint16_t>(val);
-  } else {
+  // Ground speed (optional, m/s)
+  data.ground_speed_valid = parse_float(&pos, &data.ground_speed);
+  if (!data.ground_speed_valid) {
     skip_field(&pos);
   }
 
-  // Climb rate (optional, in m/s * 10)
-  data.climb_rate_valid = parse_int(&pos, &val);
-  if (data.climb_rate_valid) {
-    data.climb_rate = static_cast<int16_t>(val);
-  } else {
+  // Climb rate (optional, m/s)
+  data.climb_rate_valid = parse_float(&pos, &data.climb_rate);
+  if (!data.climb_rate_valid) {
     skip_field(&pos);
   }
 

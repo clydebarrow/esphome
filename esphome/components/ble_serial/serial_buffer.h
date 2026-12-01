@@ -6,9 +6,9 @@
 namespace esphome::ble_serial {
 
 /**
- * Text waiting to go out over a serial link that sends in small pieces. When it is full, whole lines are dropped from
- * the front, oldest first, so a reader that falls behind loses sentences rather than getting broken ones. A line
- * longer than the buffer is dropped.
+ * Text waiting to go out over a serial link that sends in small pieces. When it is full, lines are dropped from the
+ * front, oldest first. A line at the front that was partly sent has only its rest dropped, so the reader gets that one
+ * line broken; others are lost whole. A line longer than the buffer is dropped.
  */
 class SerialBuffer {
  public:

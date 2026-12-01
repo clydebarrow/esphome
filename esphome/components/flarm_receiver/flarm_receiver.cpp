@@ -187,6 +187,7 @@ void FlarmReceiver::dump_config() {
 void FlarmReceiver::loop() {
   if (this->has_gps_())
     this->read_gps_();
+  this->age_fix_();
   if (this->shared_)
     this->share_radio_();
   if (!this->shared_ || this->fsk_active_)
@@ -204,6 +205,22 @@ void FlarmReceiver::loop() {
     this->last_traffic_ms_ = now;
     this->send_traffic_();
   }
+}
+
+void FlarmReceiver::age_fix_() {
+  // A GPS that has gone silent leaves the last fix in place until it is too old
+  uint32_t fix_age = millis() - this->last_fix_ms_;
+  uint32_t altitude_age = millis() - this->last_altitude_ms_;
+#ifdef USE_FLARM_RECEIVER_GPS
+  if (this->gps_ != nullptr) {
+    fix_age = this->get_age(gps::GPS_FIELD_LOCATION);
+    altitude_age = this->get_age(gps::GPS_FIELD_ALTITUDE);
+  }
+#endif
+  if (fix_age >= GPS_FIX_MAX_AGE_MS)
+    this->gps_fix_ = false;
+  if (altitude_age >= GPS_FIX_MAX_AGE_MS)
+    this->has_altitude_ = false;
 }
 
 bool FlarmReceiver::hold_lora(uint32_t duration_ms) {
@@ -335,7 +352,8 @@ bool FlarmReceiver::utc_ms_(int64_t &utc_ms) const {
 void FlarmReceiver::hop_() {
   int64_t utc_ms;
   int channel = 0;
-  if (this->plan_.channels > 1 && this->utc_ms_(utc_ms)) {
+  // A single-channel band stays on channel 0 but has the same transmit slots
+  if (this->utc_ms_(utc_ms)) {
     // Each second has two slots, 400 to 800 ms and 800 to 1200 ms after it starts, each with its own channel.
     // Between 200 and 400 ms the radio waits on the channel of the next slot 0.
     uint32_t second = static_cast<uint32_t>(utc_ms / 1000);
@@ -343,7 +361,8 @@ void FlarmReceiver::hop_() {
     unsigned slot = ms >= 800 || ms < 200 ? 1 : 0;
     if (ms < 200)
       second--;
-    channel = this->plan_.hopping ? freq_hop_hash((second << 1) + slot) % this->plan_.channels : slot;
+    if (this->plan_.channels > 1)
+      channel = this->plan_.hopping ? freq_hop_hash((second << 1) + slot) % this->plan_.channels : slot;
     // Each slot gets one packet, at a random time in it
     const uint32_t key = (second << 1) + slot;
     if (this->transmit_ && key != this->slot_key_) {
@@ -492,6 +511,8 @@ void FlarmReceiver::parse_sentence_(char *line, size_t len) {
   if (memcmp(type, "RMC", 3) == 0 && count >= 10) {
     // time, status, latitude, N/S, longitude, E/W, speed (knots), course, date
     this->gps_fix_ = lengths[2] == 1 && fields[2][0] == 'A';
+    if (this->gps_fix_)
+      this->last_fix_ms_ = millis();
     // Without a fix the time comes from the receiver's own clock, which can be a quarter of a second out
     if (!this->gps_fix_) {
       this->gps_time_valid_ = false;

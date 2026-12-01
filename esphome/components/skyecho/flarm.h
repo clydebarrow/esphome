@@ -106,11 +106,11 @@ struct FlarmPflaa {
   int32_t relative_east;      // Relative east position in meters
   int32_t relative_vertical;  // Relative vertical distance in meters
   FlarmIdType id_type;
-  uint32_t id;            // 6-digit hex aircraft ID
-  int16_t track;          // Ground track 0-359 degrees
-  int16_t turn_rate;      // Turn rate (currently unused)
-  uint16_t ground_speed;  // Ground speed in m/s * 10
-  int16_t climb_rate;     // Climb rate in m/s * 10
+  uint32_t id;         // 6-digit hex aircraft ID
+  int16_t track;       // Ground track 0-359 degrees
+  int16_t turn_rate;   // Turn rate (currently unused)
+  float ground_speed;  // Ground speed in m/s
+  float climb_rate;    // Climb rate in m/s
   FlarmAircraftType aircraft_type;
   bool east_valid;
   bool track_valid;

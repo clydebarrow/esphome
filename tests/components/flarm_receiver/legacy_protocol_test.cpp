@@ -93,4 +93,26 @@ TEST(FlarmLegacy, EncodeRoundTrip) {
   EXPECT_NEAR(target.climb_rate, 2.5f, 0.1f);
 }
 
+TEST(FlarmLegacy, V7DecodesAcrossKeyPeriodBoundary) {
+  // Senders and receivers up to 2 seconds apart, on both sides of four key period boundaries
+  const uint32_t first = (V7_TIME | 0xF) + 1;
+  for (uint32_t boundary = first; boundary != first + 64; boundary += 16) {
+    for (uint32_t sent = boundary - 2; sent != boundary + 2; sent++) {
+      const OwnAircraft own{0x7C1FD7, 1, 1, false, -28.2f, 152.1f, 1500.0f, 30.0f, 30.0f, 270.0f, 2.5f, sent};
+      uint8_t encoded[LEGACY_PACKET_SIZE];
+      legacy_encode(own, encoded);
+      for (int offset = -2; offset <= 2; offset++) {
+        uint8_t packet[LEGACY_PACKET_SIZE];
+        std::memcpy(packet, encoded, sizeof(packet));
+        LegacyTarget target{};
+        ASSERT_TRUE(legacy_decode(packet, OwnPosition{-28.0f, 152.5f, 30.0f, sent + offset}, target))
+            << sent << " " << offset;
+        EXPECT_NEAR(target.latitude, -28.2f, 1e-4f) << sent << " " << offset;
+        EXPECT_NEAR(target.longitude, 152.1f, 1e-4f) << sent << " " << offset;
+        EXPECT_NEAR(target.altitude, 1500.0f, 1.0f) << sent << " " << offset;
+      }
+    }
+  }
+}
+
 }  // namespace esphome::flarm_receiver::testing

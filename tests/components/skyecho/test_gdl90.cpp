@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
+
 #include "esphome/components/skyecho/gdl90.h"
 
 namespace esphome::skyecho::testing {
@@ -36,6 +38,19 @@ TEST(SkyEchoGdl90, FlagsAltitudeAndSpeedThatAreNotAvailable) {
   ASSERT_EQ(gdl90DecodeBlock(block, sizeof(block), &out), GDL90_ERR_NONE);
   EXPECT_FALSE(out.positionReport.isAltitudeValid);
   EXPECT_FALSE(out.positionReport.isGroundSpeedValid);
+}
+
+TEST(SkyEchoGdl90, ReadsThePriorityCodeAfterTheCallsign) {
+  uint8_t block[28];
+  ownship_block(block);
+  block[0] = GDL90_TRAFFIC_REPORT;
+  static constexpr char CALLSIGN[] = "ZK-GZA  ";
+  std::copy_n(CALLSIGN, GDL_CALLSIGN_LENGTH, block + 19);
+  block[27] = 0x30;
+  gdl90Data_t out{};
+  ASSERT_EQ(gdl90DecodeBlock(block, sizeof(block), &out), GDL90_ERR_NONE);
+  EXPECT_EQ(out.positionReport.priorityCode, 3);
+  EXPECT_STREQ(out.positionReport.callsign, CALLSIGN);
 }
 
 }  // namespace esphome::skyecho::testing

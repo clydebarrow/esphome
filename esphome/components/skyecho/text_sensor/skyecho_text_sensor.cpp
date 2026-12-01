@@ -204,9 +204,9 @@ void SkyEchoTextSensor::generate_pflaa(std::string &output) {
       rel_vert = static_cast<int>(t.altitude - ownship.report.altitude);
     }
 
-    // Convert speeds from m/s to km/h for FLARM format (FLARM uses m/s*10 but some displays expect km/h)
-    int ground_speed = t.speed_valid ? static_cast<int>(t.ground_speed * 10) : 0;  // dm/s
-    int climb_rate = t.climb_valid ? static_cast<int>(t.climb_rate * 10) : 0;      // dm/s
+    // FLARM gives the ground speed in whole m/s and the climb rate in m/s with one decimal
+    int ground_speed = t.speed_valid ? static_cast<int>(std::lround(t.ground_speed)) : 0;
+    float climb_rate = t.climb_valid ? t.climb_rate : 0.0f;
 
     // Convert category to FLARM aircraft type
     int flarm_type = category_to_flarm_type(t.category);
@@ -217,7 +217,7 @@ void SkyEchoTextSensor::generate_pflaa(std::string &output) {
     // PFLAA format:
     // $PFLAA,<AlarmLevel>,<RelativeNorth>,<RelativeEast>,<RelativeVertical>,
     //        <IDType>,<ID>,<Track>,<TurnRate>,<GroundSpeed>,<ClimbRate>,<AcftType>
-    snprintf(this->nmea_buf_, sizeof(this->nmea_buf_), "$PFLAA,%d,%d,%d,%d,%d,%06" PRIX32 ",%d,,%d,%d,%X",
+    snprintf(this->nmea_buf_, sizeof(this->nmea_buf_), "$PFLAA,%d,%d,%d,%d,%d,%06" PRIX32 ",%d,,%d,%.1f,%X",
              t.alarm_level, rel_north, rel_east, rel_vert, id_type, t.id, t.track_valid ? static_cast<int>(t.track) : 0,
              ground_speed, climb_rate, static_cast<unsigned>(flarm_type));
 

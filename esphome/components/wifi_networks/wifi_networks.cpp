@@ -329,7 +329,8 @@ void WifiNetworks::update_snapshot_() {
     }
     return info;
   };
-  for (uint8_t i = 0; i != this->saved_.count; i++) {
+  // Saved networks first, then configured ones, then unknown visible ones, while there is room
+  for (uint8_t i = 0; i != this->saved_.count && n != MAX_LISTED; i++) {
     const auto &saved = this->saved_.networks[i];
     NetworkInfo &info = add(saved.ssid);
     info.known = true;
@@ -338,6 +339,8 @@ void WifiNetworks::update_snapshot_() {
     info.skyecho = (saved.flags & FLAG_SKYECHO) != 0;
   }
   for (const auto &ap : this->configured_) {
+    if (n == MAX_LISTED)
+      break;
     if (this->find_saved_(ap.get_ssid().c_str()) != nullptr)
       continue;
     NetworkInfo &info = add(ap.get_ssid().c_str());
@@ -345,7 +348,7 @@ void WifiNetworks::update_snapshot_() {
     info.secured = !ap.get_password().empty();
     info.skyecho = is_skyecho_ssid(info.ssid);
   }
-  for (uint8_t i = 0; i != this->visible_count_; i++) {
+  for (uint8_t i = 0; i != this->visible_count_ && n != MAX_LISTED; i++) {
     const char *ssid = this->visible_[i].ssid;
     if (this->find_saved_(ssid) == nullptr && this->find_configured_(ssid) == nullptr)
       add(ssid).skyecho = is_skyecho_ssid(ssid);

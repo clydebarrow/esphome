@@ -5,11 +5,14 @@
 namespace esphome::tug_logger {
 
 FlightEvent FlightDetector::update(const PositionSample &sample) {
+  // The gap runs from the last sample with data, as samples also arrive without any
   if (this->flying_ && this->has_last_sample_ &&
       sample.now_ms - this->last_sample_ms_ > this->settings_.max_data_gap_ms)
     this->flight_.approximate = true;
-  this->last_sample_ms_ = sample.now_ms;
-  this->has_last_sample_ = true;
+  if (sample.speed_valid || sample.geometric_valid || sample.pressure_valid) {
+    this->last_sample_ms_ = sample.now_ms;
+    this->has_last_sample_ = true;
+  }
 
   if (this->flying_) {
     if (this->flight_.launch == 0 && sample.epoch != 0)

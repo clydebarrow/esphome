@@ -8,7 +8,7 @@
 
 namespace esphome::skyecho {
 
-static const char *const TAG = "traffic_mgr";
+ESPHOME_LOG_TAG(TAG, "traffic_mgr");
 
 // Earth radius in meters
 static constexpr float EARTH_RADIUS_M = 6371000.0f;
@@ -229,7 +229,7 @@ void TrafficManager::update_from_flarm(const FlarmPflaa &flarm) {
     float lat, lon, alt;
     if (relative_to_absolute(flarm.relative_north, flarm.relative_east, flarm.relative_vertical, lat, lon, alt)) {
       float track = flarm.track_valid ? static_cast<float>(flarm.track) : -1;
-      float speed = flarm.ground_speed_valid ? static_cast<float>(flarm.ground_speed) / 10.0f : -1;
+      float speed = flarm.ground_speed_valid ? flarm.ground_speed : -1;
       traffic = find_by_position(lat, lon, alt, track, speed);
 
       if (traffic != nullptr) {
@@ -291,11 +291,11 @@ void TrafficManager::update_from_flarm(const FlarmPflaa &flarm) {
     traffic->track_valid = true;
   }
   if (flarm.ground_speed_valid) {
-    traffic->ground_speed = static_cast<float>(flarm.ground_speed) / 10.0f;  // Convert from dm/s to m/s
+    traffic->ground_speed = flarm.ground_speed;
     traffic->speed_valid = true;
   }
   if (flarm.climb_rate_valid) {
-    traffic->climb_rate = static_cast<float>(flarm.climb_rate) / 10.0f;  // Convert from dm/s to m/s
+    traffic->climb_rate = flarm.climb_rate;
     traffic->climb_valid = true;
   }
 
@@ -373,7 +373,7 @@ void TrafficManager::update_from_gdl90(const gdl90PositionReport_t &gdl90) {
   traffic->track = gdl90.track;
   traffic->climb_rate = gdl90.verticalSpeed;
   traffic->speed_valid = true;
-  traffic->track_valid = gdl90.isHeading;  // isHeading indicates track is valid
+  traffic->track_valid = gdl90.isTrackValid;
   traffic->climb_valid = true;
 
   // Callsign

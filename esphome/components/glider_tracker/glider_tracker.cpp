@@ -1,6 +1,8 @@
 #include "glider_tracker.h"
 
+#include <algorithm>
 #include <cinttypes>
+#include <cstdint>
 #include <cmath>
 
 #include "esphome/core/hal.h"
@@ -171,11 +173,11 @@ void GliderTracker::send_position_() {
     pos.speed_kmh = now.speed_kmh;
     pos.course_deg = data.has(gps::GPS_FIELD_COURSE) ? data.course() : 0;
     const uint32_t ms = millis();
-    if (this->last_altitude_ms_ != 0 && ms != this->last_altitude_ms_)
-      pos.climb_cms = static_cast<int16_t>((pos.alt_m - this->last_altitude_m_) * 100000L /
-                                           static_cast<long>(ms - this->last_altitude_ms_));
-    this->last_altitude_m_ = pos.alt_m;
-    this->last_altitude_ms_ = ms;
+    if (this->last_altitude_ms_ != 0 && ms != this->last_altitude_ms_) {
+      const int64_t climb_cms = static_cast<int64_t>(pos.alt_m - this->last_altitude_m_) * 100000 /
+                                static_cast<int64_t>(ms - this->last_altitude_ms_);
+      pos.climb_cms = static_cast<int16_t>(std::clamp<int64_t>(climb_cms, INT16_MIN, INT16_MAX));
+    }
   }
   uint8_t buf[Position::SIZE];
   const size_t len = pos.encode(buf);
@@ -185,6 +187,11 @@ void GliderTracker::send_position_() {
     return;
   this->want_position_ = false;
   this->last_position_ms_ = millis();
+  // The climb is measured between positions that were sent
+  if (pos.fix) {
+    this->last_altitude_m_ = pos.alt_m;
+    this->last_altitude_ms_ = this->last_position_ms_;
+  }
   ESP_LOGD(TAG, "Position %" PRIu32 " sent: fix %d, %u satellites%s", ++this->position_seq_, pos.fix, pos.satellites,
            pos.flying ? LOG_STR_LITERAL(", flying") : LOG_STR_LITERAL(""));
 }

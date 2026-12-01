@@ -384,6 +384,23 @@ TEST(TugFlightDetector, LongSilenceInFlightMakesItApproximate) {
   EXPECT_TRUE(flight.detector.flight().approximate);
 }
 
+TEST(TugFlightDetector, LongRunOfEmptySamplesInFlightMakesItApproximate) {
+  Flight flight;
+  normal_flight(flight);
+  PositionSample sample;
+  for (int i = 0; i != 60; i++) {
+    sample.now_ms = flight.seconds++ * 1000;
+    flight.detector.update(sample);
+  }
+  EXPECT_FALSE(flight.detector.flight().approximate);
+  for (int i = 0; i != 5; i++) {
+    sample.now_ms = flight.seconds++ * 1000;
+    flight.detector.update(sample);
+  }
+  EXPECT_TRUE(flight.detector.is_flying());
+  EXPECT_TRUE(flight.detector.flight().approximate);
+}
+
 TEST(TugFlightDetector, NoLandingWithoutFreshData) {
   Flight flight;
   normal_flight(flight);

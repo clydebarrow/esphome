@@ -406,11 +406,10 @@ int SkyEcho::compare_traffic(const void *tp1, const void *tp2) {
 
 void SkyEcho::sort_traffic_() {
   uint32_t now = millis();
-  uint32_t old_ms = now - MAX_TRAFFIC_AGE_MS;
 
   // Mark old traffic as inactive
   for (auto &i : this->traffic_) {
-    if (i.active && i.timestampMs < old_ms) {
+    if (i.active && now - i.timestampMs > MAX_TRAFFIC_AGE_MS) {
       i.active = false;
     }
   }
@@ -498,10 +497,9 @@ void SkyEcho::add_flarm_target(const FlarmTarget &target) {
 size_t SkyEcho::get_active_traffic_count_() {
   size_t count = 0;
   uint32_t now = millis();
-  uint32_t old_ms = now - MAX_TRAFFIC_AGE_MS;
 
   for (auto &i : this->traffic_) {
-    if (i.active && i.timestampMs >= old_ms) {
+    if (i.active && now - i.timestampMs <= MAX_TRAFFIC_AGE_MS) {
       count++;
     }
   }
@@ -575,7 +573,7 @@ void SkyEcho::update_ownship_from_gdl90_(const gdl90PositionReport_t &report) {
     ownship.position_valid = true;
     ownship.altitude_msl_valid = true;
     ownship.speed_valid = true;
-    ownship.track_valid = report.isHeading;
+    ownship.track_valid = report.isTrackValid;
     ownship.timestamp_ms = millis();
     this->traffic_manager_.set_ownship(ownship);
   }
