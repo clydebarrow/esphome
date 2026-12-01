@@ -12,6 +12,8 @@ static constexpr uint32_t CHECK_INTERVAL_MS = 1000;
 // A SkyEcho that sends no GDL90 this long after joining is another kind of network, or broken
 static constexpr uint32_t FIRST_DATA_MS = 30000;
 static constexpr uint32_t NO_DATA_SKIP_MS = 600000;
+// The remembered SkyEcho, the glider's own, is tried again sooner: one just switched on takes clients before it sends
+static constexpr uint32_t REMEMBERED_NO_DATA_SKIP_MS = 60000;
 // GDL90 that stops this long, as when the SkyEcho is switched off, leaves it for a moment
 static constexpr uint32_t DATA_GAP_MS = 30000;
 static constexpr uint32_t DATA_GAP_SKIP_MS = 60000;
@@ -168,7 +170,9 @@ void SkyEchoWifi::loop() {
   }
   if (!this->gdl90_seen_) {
     if (now - this->joined_ms_ >= FIRST_DATA_MS)
-      this->drop_(NO_DATA_SKIP_MS, "no GDL90 from it");
+      this->drop_(
+          strcmp(this->current_, this->chooser_.get_remembered()) == 0 ? REMEMBERED_NO_DATA_SKIP_MS : NO_DATA_SKIP_MS,
+          "no GDL90 from it");
     return;
   }
   if (now - this->last_gdl90_ms_ >= DATA_GAP_MS) {
