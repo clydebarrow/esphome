@@ -7,8 +7,8 @@
 #   acknowledged the same way, so the dashboard shows the flight in progress. Acknowledgements and answers to tugs go
 #   after up to 1 s at random, as another receiver may answer too.
 # - Posts the positions of known gliders to the Worker every 3 s, for the live map.
-# - Posts its status every minute (receiver/status): its Wi-Fi network and signal, uptime, build, noise floor and
-#   the LoRa packets it heard in the last hour, for the Admin page.
+# - Posts its status every minute (receiver/status): its Wi-Fi network and signal, uptime, build, noise floor, CPU
+#   temperature and the LoRa packets it heard in the last hour, for the Admin page.
 # - Posts each tow from a known tug (tug_logger's upload link, through its relay) to the Worker with the tug's own
 #   signature, and answers the tug with the Worker's status. A tug's firmware check is posted the same way, and the
 #   answer says whether there is an update and when it was built.
@@ -310,9 +310,14 @@ output:
     id: board_led
     pin: GPIO35
 
-# The noise on the channel, to find interference at the pole: the radio's power reading between packets, sampled ten
-# times a second, with the median of each 10 s reported
 sensor:
+  # The chip's own temperature, for a receiver in an enclosure in the sun
+  - platform: internal_temperature
+    id: cpu_temperature
+    name: CPU temperature
+    update_interval: 60s
+  # The noise on the channel, to find interference at the pole: the radio's power reading between packets, sampled
+  # ten times a second, with the median of each 10 s reported
   - platform: template
     id: noise_floor
     name: Noise floor
@@ -378,7 +383,8 @@ interval:
                 }
                 status.body = receiver::status_json(wifi->wifi_ssid_to(ssid), wifi->wifi_rssi(), ip,
                                                     uint32_t(id(uptime_s).state), App.get_build_time(),
-                                                    id(noise_floor).state, receiver::heard.last_hour(millis()));
+                                                    id(noise_floor).state, id(cpu_temperature).state,
+                                                    receiver::heard.last_hour(millis()));
                 status.signature = receiver::sign(id(identity).get_key(), status.body);
             - script.execute: send_status
   # Positions for the live map, in one post every few seconds rather than one for each packet

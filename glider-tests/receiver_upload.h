@@ -515,7 +515,7 @@ template<typename Entry> size_t known_count(const std::vector<Entry> &entries) {
 
 /// What the Admin page shows of the receiver. The time is there so a captured report can't be sent again later.
 inline std::string status_json(const char *ssid, int rssi, const char *ip, uint32_t uptime_s, int64_t build_time,
-                               float noise_dbm, uint32_t heard_hour) {
+                               float noise_dbm, float cpu_temp_c, uint32_t heard_hour) {
   // An SSID can hold any bytes; keep it printable for the JSON
   std::string clean;
   for (const char *p = ssid; *p != 0; p++)
@@ -527,7 +527,9 @@ inline std::string status_json(const char *ssid, int rssi, const char *ip, uint3
                    (long long) ::time(nullptr), rssi, (unsigned) uptime_s, (long long) build_time,
                    (unsigned) heard_hour, (unsigned) known_count(pool_gliders), (unsigned) known_count(pool_tugs));
   if (!std::isnan(noise_dbm))
-    snprintf(buf + n, sizeof(buf) - n, ",\"noise_dbm\":%.1f", noise_dbm);
+    n += snprintf(buf + n, sizeof(buf) - n, ",\"noise_dbm\":%.1f", noise_dbm);
+  if (!std::isnan(cpu_temp_c))
+    snprintf(buf + n, sizeof(buf) - n, ",\"cpu_temp_c\":%.1f", cpu_temp_c);
   return std::string(buf) + ",\"ssid\":" + json_string(clean) + ",\"ip\":" + json_string(ip) + "}";
 }
 
