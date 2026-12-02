@@ -1,6 +1,7 @@
-# A SkyEcho traffic display on a Seeed reTerminal Sticky (v1: ESP32-S3R8, 3.97" 800x480 mono e-paper, BQ27220 fuel
-# gauge, three buttons). It joins the glider's SkyEcho over Wi-Fi (skyecho_wifi) and shows its traffic, as the T5
-# tracker does (glider-t5s3pro.yaml), with no FLARM receiver and no tracking:
+# A SkyEcho traffic display on a Seeed reTerminal Sticky (ESP32-S3R8, 3.97" 800x480 mono e-paper, BQ27220 fuel gauge,
+# three buttons). One build serves version 1 and version 2: the display driver finds which panel it has at the start.
+# It joins the glider's SkyEcho over Wi-Fi (skyecho_wifi) and shows its traffic, as the T5 tracker does
+# (glider-t5s3pro.yaml), with no FLARM receiver and no tracking:
 # - Left: the traffic, track up while moving and north up when still, in the range chosen with Up and Down or the - and
 #   + buttons on the screen.
 # - Right: the status, or while a target raises the threat alarm, an arrow to it with its distance and height.
@@ -134,6 +135,12 @@ spi:
   mosi_pin: GPIO14
 
 sensor:
+  # The panel's temperature, for the version 2 panel's refresh waveform
+  - platform: sht4x
+    i2c_id: bus_sensor
+    update_interval: 60s
+    temperature:
+      id: room_temperature
   - platform: bq27220
     i2c_id: bus_sensor
     update_interval: 10s
@@ -737,6 +744,7 @@ display:
     id: screen
     model: seeed-reterminal-sticky
     spi_id: spi_epaper
+    temperature_sensor: room_temperature
     # Partial updates in between, which don't flash the panel
     full_update_every: 20
     # LVGL hands it each frame
