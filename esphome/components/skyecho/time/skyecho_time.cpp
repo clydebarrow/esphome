@@ -15,9 +15,8 @@ static constexpr uint32_t RETRY_ID = 0;
 static constexpr uint32_t RETRY_MS = 30000;
 // Without a message for this long, the connection is given up: while waiting for the time, or while streaming
 static constexpr uint32_t SYNC_TIMEOUT_MS = 15000;
-// The GPS epoch is 1980-01-06; GPS time runs ahead of UTC by the leap seconds since then (18 from 2017).
+// The GPS epoch is 1980-01-06. The SkyEcho's UTCTime counts UTC seconds from it, leap seconds already applied.
 static constexpr uint32_t GPS_EPOCH_UNIX = 315964800;
-static constexpr uint32_t GPS_LEAP_SECONDS = 18;
 // 2024-01-01: anything earlier is a receiver without a fix.
 static constexpr uint32_t MIN_PLAUSIBLE_UNIX = 1704067200;
 
@@ -236,17 +235,17 @@ bool SkyEchoTime::parse_stats_(char *text) {
 #endif
   if (!this->want_time_)
     return false;
-  // {"host": {"GPS": {"UTCTime": <seconds since the GPS epoch>, ...}}, ...}
+  // {"host": {"GPS": {"UTCTime": <UTC seconds since the GPS epoch>, ...}}, ...}
   const char *field = strstr(text, "\"UTCTime\"");
   if (field == nullptr)
     return false;
   const char *colon = strchr(field, ':');
   if (colon == nullptr)
     return false;
-  const uint32_t gps = strtoul(colon + 1, nullptr, 10);
-  const uint32_t unix_time = gps + GPS_EPOCH_UNIX - GPS_LEAP_SECONDS;
-  if (gps == 0 || unix_time < MIN_PLAUSIBLE_UNIX) {
-    ESP_LOGD(TAG, "GPS time %" PRIu32 " not valid yet", gps);
+  const uint32_t utc = strtoul(colon + 1, nullptr, 10);
+  const uint32_t unix_time = utc + GPS_EPOCH_UNIX;
+  if (utc == 0 || unix_time < MIN_PLAUSIBLE_UNIX) {
+    ESP_LOGD(TAG, "GPS time %" PRIu32 " not valid yet", utc);
     return false;
   }
   ESP_LOGI(TAG, "Setting the clock from GPS time %" PRIu32 ", was %" PRIu32, unix_time,
