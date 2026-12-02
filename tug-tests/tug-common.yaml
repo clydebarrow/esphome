@@ -77,12 +77,14 @@ font:
     id: bold_28
     size: "${(28 * scale) | round | int}"
     bpp: 4
-    # Icons for the status bar (TugUi): the battery level in tenths, low and charging; Wi-Fi joined, joining and off
+    # Icons for the status bar (TugUi): the battery level in tenths, low and charging; Wi-Fi joined, joining and off.
+    # For the Wi-Fi list: signal from one bar to four, out of range, a lock, and a network from the club's list
     extras:
       - file: {type: web, url: "https://cdn.jsdelivr.net/npm/@mdi/font@7.4.47/fonts/materialdesignicons-webfont.ttf"}
         glyphs: ["\U000F0079", "\U000F007A", "\U000F007B", "\U000F007C", "\U000F007D", "\U000F007E", "\U000F007F",
                  "\U000F0080", "\U000F0081", "\U000F0082", "\U000F0083", "\U000F0084", "\U000F05A9", "\U000F16C7",
-                 "\U000F05AA"]
+                 "\U000F05AA", "\U000F091F", "\U000F0922", "\U000F0925", "\U000F0928", "\U000F033E",
+                 "\U000F092E", "\U000F09EE"]
   - file: {type: gfonts, family: Montserrat, weight: 700}
     id: bold_40
     size: "${(40 * scale) | round | int}"
@@ -91,6 +93,10 @@ font:
     id: bold_48
     size: "${(48 * scale) | round | int}"
     bpp: 4
+    # The home icon on the buttons back to the ground page
+    extras:
+      - file: {type: web, url: "https://cdn.jsdelivr.net/npm/@mdi/font@7.4.47/fonts/materialdesignicons-webfont.ttf"}
+        glyphs: ["\U000F02DC"]
 
 globals:
   - id: ui
@@ -364,7 +370,8 @@ lvgl:
             on_click:
               - lambda: id(ui).back_to_ground();
             widgets:
-              - label: {align: center, text: Next tow}
+              # Home: the next tow starts from the ground page
+              - label: {align: center, text_font: bold_48, text: "\U000F02DC"}
         - obj:
             align: bottom_right
             x: "${(-10 * scale) | round | int}"
@@ -654,7 +661,8 @@ lvgl:
             on_click:
               - lambda: id(ui).back_to_ground();
             widgets:
-              - label: {align: center, text: Back}
+              # Home: back to the ground page
+              - label: {align: center, text_font: bold_48, text: "\U000F02DC"}
         - obj:
             id: wifi_list
             text_font: bold_28

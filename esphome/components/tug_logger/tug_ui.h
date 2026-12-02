@@ -149,6 +149,8 @@ class TugUi {
   /// The picker's list: the recent names that match what has been typed.
   void fill_picker_();
   void add_name_row_(const std::string &name);
+  // A button at the end of the list's last row: "X", then "Remove?" while armed; on_press runs on each press
+  void add_delete_button_(lv_obj_t *list, bool armed, std::function<void()> on_press);
   void accept_(const std::string &value);
   void open_tow_(uint32_t id);
   void refresh_next_();
@@ -191,6 +193,8 @@ class TugUi {
   bool dark_mode_{false};
   uint8_t wifi_list_refresh_ticks_{0};
   std::string wifi_ssid_;
+  // A saved network whose delete button has been pressed once
+  std::string wifi_delete_armed_;
   // What the Wi-Fi list last showed, so it is filled again when the connection changes
   std::string wifi_shown_;
 };

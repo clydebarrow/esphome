@@ -23,6 +23,16 @@ namespace esphome::tug_logger {
 static constexpr const char *ICON_WIFI = "\U000F05A9";
 static constexpr const char *ICON_WIFI_JOINING = "\U000F16C7";
 static constexpr const char *ICON_WIFI_OFF = "\U000F05AA";
+// The Wi-Fi list: signal from one bar to four, and a network that needs a password
+static constexpr const char *ICON_SIGNAL_1 = "\U000F091F";
+static constexpr const char *ICON_SIGNAL_2 = "\U000F0922";
+static constexpr const char *ICON_SIGNAL_3 = "\U000F0925";
+static constexpr const char *ICON_SIGNAL_4 = "\U000F0928";
+static constexpr const char *ICON_LOCK = "\U000F033E";
+// A known network the latest scan didn't find
+static constexpr const char *ICON_NOT_IN_RANGE = "\U000F092E";
+// A network from the club's list in the Worker
+static constexpr const char *ICON_CLUB = "\U000F09EE";
 
 ESPHOME_LOG_TAG(TAG, "tug_ui");
 
@@ -473,22 +483,7 @@ void TugUi::fill_picker_() {
 // A name, with a button at its end that takes it off the list on a second press
 void TugUi::add_name_row_(const std::string &name) {
   this->add_row_(this->w_.picker_list, name, [this, name]() { this->accept_(name); });
-  lv_obj_t *row = lv_obj_get_child(this->w_.picker_list, -1);
-  lv_obj_t *label = lv_obj_get_child(row, 0);
-  const int32_t button_width = this->w_.row_height * 2;
-  lv_obj_set_width(label, lv_pct(100));
-  lv_obj_set_style_pad_right(row, button_width + 8, LV_PART_MAIN);
-  const bool armed = this->delete_armed_ == name;
-  lv_obj_t *remove = lv_button_create(row);
-  lv_obj_set_size(remove, button_width, this->w_.row_height - 12);
-  lv_obj_align(remove, LV_ALIGN_RIGHT_MID, button_width + 4, 0);
-  lv_obj_add_flag(remove, LV_OBJ_FLAG_IGNORE_LAYOUT);
-  lv_obj_set_style_bg_color(remove, lv_color_hex(armed ? COLOR_WARNING : 0x808080), LV_PART_MAIN);
-  lv_obj_t *text = lv_label_create(remove);
-  lv_label_set_text(text, armed ? "Delete" : "X");
-  lv_obj_set_style_text_color(text, lv_color_white(), LV_PART_MAIN);
-  lv_obj_center(text);
-  auto *actions = new RowActions{[this, name]() {  // NOLINT
+  this->add_delete_button_(this->w_.picker_list, this->delete_armed_ == name, [this, name]() {
     if (this->delete_armed_ != name) {
       this->delete_armed_ = name;
     } else {
@@ -503,7 +498,25 @@ void TugUi::add_name_row_(const std::string &name) {
     }
     // Not from inside this button's own event: the list it is in is rebuilt
     lv_async_call([](void *ui) { static_cast<TugUi *>(ui)->fill_picker_(); }, this);
-  }};
+  });
+}
+
+void TugUi::add_delete_button_(lv_obj_t *list, bool armed, std::function<void()> on_press) {
+  lv_obj_t *row = lv_obj_get_child(list, -1);
+  lv_obj_t *label = lv_obj_get_child(row, 0);
+  const int32_t button_width = this->w_.row_height * 2;
+  lv_obj_set_width(label, lv_pct(100));
+  lv_obj_set_style_pad_right(row, button_width + 8, LV_PART_MAIN);
+  lv_obj_t *remove = lv_button_create(row);
+  lv_obj_set_size(remove, button_width, this->w_.row_height - 12);
+  lv_obj_align(remove, LV_ALIGN_RIGHT_MID, button_width + 4, 0);
+  lv_obj_add_flag(remove, LV_OBJ_FLAG_IGNORE_LAYOUT);
+  lv_obj_set_style_bg_color(remove, lv_color_hex(armed ? COLOR_WARNING : 0x808080), LV_PART_MAIN);
+  lv_obj_t *text = lv_label_create(remove);
+  lv_label_set_text(text, armed ? "Remove?" : "X");
+  lv_obj_set_style_text_color(text, lv_color_white(), LV_PART_MAIN);
+  lv_obj_center(text);
+  auto *actions = new RowActions{std::move(on_press)};  // NOLINT
   lv_obj_add_event_cb(remove, row_event, LV_EVENT_ALL, actions);
 }
 
@@ -879,8 +892,23 @@ void TugUi::show_wifi_list() {
   if (networks == nullptr)
     return;
   networks->request_scan();
+  this->wifi_delete_armed_.clear();
   this->fill_wifi_list_();
 #endif
+}
+
+// The signal as one to four bars
+static const char *signal_icon(int8_t rssi) {
+  return rssi >= -55 ? ICON_SIGNAL_4 : rssi >= -67 ? ICON_SIGNAL_3 : rssi >= -75 ? ICON_SIGNAL_2 : ICON_SIGNAL_1;
+}
+
+// The network in use; known and in range; in range and not known; known and out of range
+static uint8_t wifi_rank(const wifi_networks::NetworkInfo &info) {
+  if (info.connected)
+    return 0;
+  if (info.visible)
+    return info.known ? 1 : 2;
+  return 3;
 }
 
 void TugUi::fill_wifi_list_() {
@@ -891,18 +919,27 @@ void TugUi::fill_wifi_list_() {
   lv_obj_clean(this->w_.wifi_list);
   static wifi_networks::NetworkInfo list[wifi_networks::MAX_LISTED];
   const size_t count = networks->get_networks(list, wifi_networks::MAX_LISTED);
+  // In range, the strongest first
+  std::stable_sort(list, list + count, [](const wifi_networks::NetworkInfo &a, const wifi_networks::NetworkInfo &b) {
+    const uint8_t rank_a = wifi_rank(a), rank_b = wifi_rank(b);
+    return rank_a != rank_b ? rank_a < rank_b : a.rssi > b.rssi;
+  });
   for (size_t i = 0; i != count; i++) {
-    const std::string ssid = list[i].ssid;
-    const bool known = list[i].known, secured = list[i].secured, saved = list[i].saved;
+    const auto &info = list[i];
+    const std::string ssid = info.ssid;
+    const bool known = info.known, secured = info.secured, saved = info.saved;
     // An open SkyEcho can't be joined with a password, so don't offer to set one
-    const bool can_set_password = secured || !list[i].skyecho;
-    std::string text = ssid;
-    if (list[i].connected)
-      text += " (in use)";
-    if (list[i].skyecho)
-      text += " SkyEcho";
-    else if (saved)
-      text += " saved";
+    const bool can_set_password = secured || !info.skyecho;
+    std::string text = std::string(info.visible ? signal_icon(info.rssi) : ICON_NOT_IN_RANGE) + " " + ssid;
+    if (secured)
+      text += std::string(" ") + ICON_LOCK;
+    if (info.connected)
+      text += "  In use";
+    if (info.skyecho) {
+      text += "  SkyEcho";
+    } else if (saved) {
+      text += "  Saved";
+    }
     this->add_row_(this->w_.wifi_list, text, [this, networks, ssid, known, secured, saved, can_set_password]() {
       this->wifi_ssid_ = ssid;
       if (known) {
@@ -914,6 +951,29 @@ void TugUi::fill_wifi_list_() {
         networks->set_automatic();
       }
     });
+    // A club network, marked at the row's end; it has no delete button, as the next list from the Worker would bring it
+    // back
+    if (known && !saved && !info.skyecho) {
+      lv_obj_t *row = lv_obj_get_child(this->w_.wifi_list, -1);
+      lv_obj_set_style_pad_right(row, this->w_.row_height, LV_PART_MAIN);
+      lv_obj_t *icon = lv_label_create(row);
+      lv_label_set_text(icon, ICON_CLUB);
+      lv_obj_add_flag(icon, LV_OBJ_FLAG_IGNORE_LAYOUT);
+      lv_obj_align(icon, LV_ALIGN_RIGHT_MID, this->w_.row_height - 8, 0);
+    }
+    // Only a network saved here can be forgotten
+    if (saved) {
+      this->add_delete_button_(this->w_.wifi_list, this->wifi_delete_armed_ == ssid, [this, networks, ssid]() {
+        if (this->wifi_delete_armed_ != ssid) {
+          this->wifi_delete_armed_ = ssid;
+        } else {
+          this->wifi_delete_armed_.clear();
+          networks->forget(ssid.c_str());
+        }
+        // Not from inside this button's own event: the list it is in is rebuilt
+        lv_async_call([](void *ui) { static_cast<TugUi *>(ui)->fill_wifi_list_(); }, this);
+      });
+    }
   }
 #endif
 }
