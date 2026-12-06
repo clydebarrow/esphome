@@ -88,7 +88,7 @@ void TugLogger::on_safe_shutdown() {
 }
 
 std::string TugLogger::log_line_(const PositionSample &sample) const {
-  char line[288];
+  char line[296];
   int length = snprintf(line, sizeof(line), "%.1f,%lld,%u,", sample.now_ms / 1000.0f, (long long) sample.epoch,
                         unsigned(this->source_));
   auto add = [&](bool valid, float value) {
@@ -136,6 +136,12 @@ std::string TugLogger::log_line_(const PositionSample &sample) const {
   } else {
     length += snprintf(line + length, sizeof(line) - length, ",");
   }
+  const float battery_v = this->battery_voltage();
+  if (std::isfinite(battery_v)) {
+    length += snprintf(line + length, sizeof(line) - length, "%.2f,", battery_v);
+  } else {
+    length += snprintf(line + length, sizeof(line) - length, ",");
+  }
   // The last comma ends the line instead
   line[length - 1] = '\n';
   return line;
@@ -171,7 +177,7 @@ void TugLogger::start_flight_log_(const char *why, const std::string &tug) {
     snprintf(field, sizeof(field), "%s",
              this->provisioning_.airfields.empty() ? "home field" : "no airfield within 3 km, from GPS altitude");
   }
-  char header[1280];
+  char header[1344];
   snprintf(
       header, sizeof(header),
       "# tug: %s\n"
@@ -184,9 +190,10 @@ void TugLogger::start_flight_log_(const char *why, const std::string &tug) {
       "# traffic_count: aircraft tracked, less a glider on tow, which is left out as it is for alerts. The rest are "
       "the nearest one: traffic_id its address in hex, traffic_dist_m and traffic_bearing_deg (true) from the tug, "
       "traffic_rel_alt_ft its height above the tug, traffic_age_s since its last report\n"
+      "# battery_v: the battery's voltage, blank without a battery sensor\n"
       "uptime_s,utc,source,speed_kt,pressure_alt_ft,gps_alt_ft,height_ft,max_height_ft,skyecho_gps,ownship_age_s,"
       "skyecho_gps_alt_ft,lat,lon,course_deg,baro_alt_ft,skyecho_pressure_ft,traffic_count,traffic_id,"
-      "traffic_callsign,traffic_dist_m,traffic_bearing_deg,traffic_rel_alt_ft,traffic_age_s\n",
+      "traffic_callsign,traffic_dist_m,traffic_bearing_deg,traffic_rel_alt_ft,traffic_age_s,battery_v\n",
       tug.c_str(), why, kind,
       !flight.has_reference        ? "(none, the field elevation) "
       : flight.reference_estimated ? "(estimated in the air from GPS, until the landing roll) "
