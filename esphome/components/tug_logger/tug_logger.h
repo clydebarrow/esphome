@@ -244,6 +244,9 @@ class TugLogger : public Component
   bool start_store_();
   void close_saved_flight_();
   PositionSample read_position_();
+#ifdef USE_TUG_LOGGER_SKYECHO
+  void read_nearest_traffic_(uint32_t now_ms);
+#endif
   void on_takeoff_();
   void on_landed_();
   void save_flight_();
@@ -290,6 +293,18 @@ class TugLogger : public Component
     bool geometric_valid{false};
     float geometric_m{0.0f};
   } skyecho_state_{};
+  // The nearest traffic at the last sample, for the flight log
+  struct NearestTraffic {
+    uint8_t count{0};
+    bool valid{false};
+    uint32_t address{0};
+    char callsign[9]{};
+    float distance_m{0.0f};
+    float bearing_deg{0.0f};
+    bool altitude_valid{false};
+    float relative_altitude_m{0.0f};
+    uint32_t age_ms{0};
+  } nearest_traffic_{};
   // The latest backup fix
   uint32_t nmea_ms_{0};
   float nmea_speed_mps_{0.0f};

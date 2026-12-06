@@ -88,7 +88,7 @@ void TugLogger::on_safe_shutdown() {
 }
 
 std::string TugLogger::log_line_(const PositionSample &sample) const {
-  char line[192];
+  char line[288];
   int length = snprintf(line, sizeof(line), "%.1f,%lld,%u,", sample.now_ms / 1000.0f, (long long) sample.epoch,
                         unsigned(this->source_));
   auto add = [&](bool valid, float value) {
@@ -121,6 +121,21 @@ std::string TugLogger::log_line_(const PositionSample &sample) const {
   const PressureReadings &pressure = this->pressure_readings_;
   add(pressure.baro_valid, pressure.baro_m / METERS_PER_FOOT);
   add(pressure.skyecho_valid, pressure.skyecho_m / METERS_PER_FOOT);
+  // The nearest traffic, with no columns filled when there is none
+  const NearestTraffic &traffic = this->nearest_traffic_;
+  add(this->skyecho_state_.present, traffic.count);
+  if (traffic.valid) {
+    length += snprintf(line + length, sizeof(line) - length, "%06" PRIX32 ",%s,%.0f,%.0f,", traffic.address,
+                       traffic.callsign, traffic.distance_m, traffic.bearing_deg);
+  } else {
+    length += snprintf(line + length, sizeof(line) - length, ",,,,");
+  }
+  add(traffic.valid && traffic.altitude_valid, traffic.relative_altitude_m / METERS_PER_FOOT);
+  if (traffic.valid) {
+    length += snprintf(line + length, sizeof(line) - length, "%.1f,", traffic.age_ms / 1000.0f);
+  } else {
+    length += snprintf(line + length, sizeof(line) - length, ",");
+  }
   // The last comma ends the line instead
   line[length - 1] = '\n';
   return line;
@@ -156,7 +171,7 @@ void TugLogger::start_flight_log_(const char *why, const std::string &tug) {
     snprintf(field, sizeof(field), "%s",
              this->provisioning_.airfields.empty() ? "home field" : "no airfield within 3 km, from GPS altitude");
   }
-  char header[1024];
+  char header[1280];
   snprintf(
       header, sizeof(header),
       "# tug: %s\n"
@@ -166,8 +181,12 @@ void TugLogger::start_flight_log_(const char *why, const std::string &tug) {
       "skyecho_gps_alt_ft: its own GPS altitude. lat and lon in degrees, course_deg true, from the source's GPS\n"
       "# pressure_alt_ft: the one the height is from (%s); baro_alt_ft: the display's barometer; skyecho_pressure_ft: "
       "the SkyEcho's\n"
+      "# traffic_count: aircraft tracked, less a glider on tow, which is left out as it is for alerts. The rest are "
+      "the nearest one: traffic_id its address in hex, traffic_dist_m and traffic_bearing_deg (true) from the tug, "
+      "traffic_rel_alt_ft its height above the tug, traffic_age_s since its last report\n"
       "uptime_s,utc,source,speed_kt,pressure_alt_ft,gps_alt_ft,height_ft,max_height_ft,skyecho_gps,ownship_age_s,"
-      "skyecho_gps_alt_ft,lat,lon,course_deg,baro_alt_ft,skyecho_pressure_ft\n",
+      "skyecho_gps_alt_ft,lat,lon,course_deg,baro_alt_ft,skyecho_pressure_ft,traffic_count,traffic_id,"
+      "traffic_callsign,traffic_dist_m,traffic_bearing_deg,traffic_rel_alt_ft,traffic_age_s\n",
       tug.c_str(), why, kind,
       !flight.has_reference        ? "(none, the field elevation) "
       : flight.reference_estimated ? "(estimated in the air from GPS, until the landing roll) "
@@ -390,13 +409,21 @@ bool TugLogger::start_store_() {
   return true;
 }
 
+// The release height for the tow record, with the altitude it gives (height plus field elevation) to the nearest 50 ft
+static int32_t release_height_ft(int32_t height_ft, float field_elevation_ft) {
+  const int32_t elevation_ft = int32_t(std::lround(field_elevation_ft));
+  const int32_t altitude_ft = height_ft + elevation_ft;
+  const int32_t rounded_ft = (altitude_ft >= 0 ? altitude_ft + 25 : altitude_ft - 25) / 50 * 50;
+  return rounded_ft - elevation_ft;
+}
+
 // The flight ended at about the time it was last saved. Its figures may be short, so it is marked approximate
 void TugLogger::close_saved_flight_() {
   TowRecord record;
   record.launch = this->saved_flight_.launch;
   record.duration_s = this->saved_flight_.elapsed_s;
   record.climb_s = this->saved_flight_.climb_s;
-  record.max_height_ft = this->saved_flight_.max_height_ft;
+  record.max_height_ft = release_height_ft(this->saved_flight_.max_height_ft, this->saved_flight_.field_elevation_ft);
   record.field_elevation_ft = this->saved_flight_.field_elevation_ft;
   record.approximate = true;
   record.details = this->saved_details_;
@@ -406,6 +433,58 @@ void TugLogger::close_saved_flight_() {
   this->has_saved_flight_ = false;
   this->landed_callback_.call();
 }
+
+#ifdef USE_TUG_LOGGER_SKYECHO
+void TugLogger::read_nearest_traffic_(uint32_t now_ms) {
+  NearestTraffic &nearest = this->nearest_traffic_;
+  nearest = NearestTraffic{};
+  skyecho::OwnshipT ownship;
+  if (!this->skyecho_->get_traffic_ownship(&ownship))
+    return;
+  // Dead-reckoned to now, as the alarm does, so the glider on tow is recognised the same way
+  skyecho::extrapolate_report(ownship.report,
+                              std::min((now_ms - ownship.timestampMs) / 1000.0f, skyecho::MAX_EXTRAPOLATE_S));
+  skyecho::TrafficT traffic[skyecho::MAX_TRAFFIC_TRACKED];
+  this->skyecho_->get_traffic(traffic, skyecho::MAX_TRAFFIC_TRACKED);
+  int best = -1;
+  float best_distance = 0.0f;
+  for (size_t i = 0; i != skyecho::MAX_TRAFFIC_TRACKED && traffic[i].active; i++) {
+    skyecho::gdl90PositionReport_t &report = traffic[i].report;
+    skyecho::extrapolate_report(report,
+                                std::min((now_ms - traffic[i].timestampMs) / 1000.0f, skyecho::MAX_EXTRAPOLATE_S));
+    // The glider on tow raises no alert, and is left out here too
+    if (this->skyecho_->tow_watch().check(ownship.report, report, now_ms))
+      continue;
+    nearest.count++;
+    const float distance = skyecho::trafficDistance(&ownship.report, &report);
+    if (best < 0 || distance < best_distance) {
+      best = int(i);
+      best_distance = distance;
+    }
+  }
+  if (best < 0)
+    return;
+  const skyecho::gdl90PositionReport_t &target = traffic[best].report;
+  nearest.valid = true;
+  nearest.address = target.address;
+  // Trailing spaces pad a GDL90 callsign; a comma would break the line
+  size_t length = 0;
+  for (size_t i = 0; i != sizeof(nearest.callsign) - 1 && target.callsign[i] != 0; i++) {
+    const char c = target.callsign[i];
+    nearest.callsign[i] = c == ',' ? ' ' : c;
+    if (c != ' ')
+      length = i + 1;
+  }
+  nearest.callsign[length] = 0;
+  const float north = skyecho::trafficNorthing(&ownship.report, &target);
+  const float east = skyecho::trafficEasting(&ownship.report, &target);
+  nearest.distance_m = std::hypot(north, east);
+  nearest.bearing_deg = std::fmod(std::atan2(east, north) * 180.0f / float(M_PI) + 360.0f, 360.0f);
+  nearest.altitude_valid = target.isAltitudeValid && ownship.report.isAltitudeValid;
+  nearest.relative_altitude_m = target.altitude - ownship.report.altitude;
+  nearest.age_ms = now_ms - traffic[best].timestampMs;
+}
+#endif
 
 PositionSample TugLogger::read_position_() {
   PositionSample sample;
@@ -465,6 +544,7 @@ PositionSample TugLogger::read_position_() {
       // Only the SkyEcho reports a vertical speed
       this->location_.climb_mps = report.isVerticalSpeedValid ? report.verticalSpeed : 0.0f;
     }
+    this->read_nearest_traffic_(sample.now_ms);
   }
 #endif
   // The display's own barometer first: it never drops out with the SkyEcho's Wi-Fi. A flight keeps the barometer it
@@ -652,7 +732,7 @@ void TugLogger::on_landed_() {
   record.launch_ms_valid = flight.launch == 0;
   record.duration_s = flight.elapsed_s;
   record.climb_s = flight.climb_s;
-  record.max_height_ft = flight.max_height_ft;
+  record.max_height_ft = release_height_ft(flight.max_height_ft, flight.field_elevation_ft);
   record.field_elevation_ft = flight.field_elevation_ft;
   record.approximate = flight.approximate;
   record.details = this->flight_details_;

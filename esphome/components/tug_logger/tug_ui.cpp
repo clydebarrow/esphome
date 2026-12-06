@@ -897,6 +897,7 @@ void TugUi::show_wifi_list() {
 #endif
 }
 
+#ifdef USE_TUG_LOGGER_WIFI_NETWORKS
 // The signal as one to four bars
 static const char *signal_icon(int8_t rssi) {
   return rssi >= -55 ? ICON_SIGNAL_4 : rssi >= -67 ? ICON_SIGNAL_3 : rssi >= -75 ? ICON_SIGNAL_2 : ICON_SIGNAL_1;
@@ -910,6 +911,7 @@ static uint8_t wifi_rank(const wifi_networks::NetworkInfo &info) {
     return info.known ? 1 : 2;
   return 3;
 }
+#endif
 
 void TugUi::fill_wifi_list_() {
 #ifdef USE_TUG_LOGGER_WIFI_NETWORKS
