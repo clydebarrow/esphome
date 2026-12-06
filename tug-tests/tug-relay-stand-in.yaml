@@ -1,0 +1,172 @@
+# The relay as a stand-in for the clubhouse receiver, while Admin has made it one (relay_stand_in.h), included by
+# tug-relay-tracker.yaml. It answers gliders on the clubhouse address, with a pool of their keys from the Worker, but
+# only for a summary it has heard stand_in_repeats times, so a working receiver always answers first. Takeoff reports,
+# positions and tugs are left to the receiver. The display's packets still pass through as they are: the addressing
+# here listens on the same link beside them.
+#
+# Wi-Fi windows: a stand-in opens one when it has flights to post or has not had the device list for an hour, while it
+# is not flying. Any relay opens one when its GNSS has had no fix for a minute, as in a hangar, so a relay also learns
+# it has become a stand-in. Each is at most every 15 minutes.
+substitutions:
+  # How many times a summary is heard unanswered before the relay saves and acknowledges it: about 10 s apart. Once
+  # the relay holds a flight from a glider, that glider's next summaries are taken the first time.
+  stand_in_repeats: "12"
+  clubhouse_address: "0x0001"
+
+esphome:
+  includes:
+    - ../glider-tests/glider_packets.h
+    - ../glider-tests/receiver_upload.h
+    - relay_stand_in.h
+    - relay_stand_in.cpp
+  on_boot:
+    - lambda: |-
+        receiver::pool_gliders.resize(id(stand_in_gliders)->size());
+        for (size_t slot = 0; slot != id(stand_in_gliders)->size(); slot++) {
+          auto *top = id(stand_in_gliders)->top(slot);
+          // After up to 1 s at random, as a receiver answers, with the radio taken back from FLARM first
+          receiver::pool_gliders[slot].ack = [top](uint32_t takeoff, uint8_t type) {
+            auto copy = std::make_shared<std::vector<uint8_t>>(glider::Ack::SIZE);
+            glider::Ack{takeoff, type}.encode(copy->data());
+            App.scheduler.set_timeout(copy.get(), random_uint32() % 1000, [top, copy]() {
+              if (relay_radio::before_lora_send)
+                relay_radio::before_lora_send(${clubhouse_address});
+              top->send_to_interface(packet_interface::PacketBuffer(copy->data(), copy->size()), {});
+            });
+            return true;
+          };
+        }
+        // The gliders and flights kept in flash, into the slots made above
+        stand_in::setup(id(stand_in_gliders), ${stand_in_repeats});
+        id(stand_in_gliders)->add_listener([](size_t slot, const packet_interface::PacketBuffer &data,
+                                              const packet_interface::PacketMetaData &meta) {
+          const auto &glider = receiver::pool_gliders[slot];
+          uint8_t buf[64];
+          const size_t len = data.copy_to(buf, sizeof(buf));
+          if (len != data.size() || glider.address == 0)
+            return;
+          glider::Summary summary;
+          if (stand_in::on_summary(glider, buf, len, meta.rssi) && summary.decode(buf, len))
+            glider.ack(summary.takeoff, glider::ACK);
+        });
+
+# The clubhouse address on the relay's LoRa link, beside the display's packets
+packet_interface:
+  - id: !extend lora
+    addressing:
+      address: ${clubhouse_address}
+      peers:
+        # Positions and other broadcasts, which the receiver handles
+        - id: stand_in_broadcasts
+          destination: broadcast
+      peer_pools:
+        - id: stand_in_gliders
+          size: 32
+          encryption:
+            key_at_runtime: true
+
+globals:
+  # When the relay last opened a Wi-Fi window for the stand-in or for a lost fix
+  - id: stand_in_window_ms
+    type: uint32_t
+    initial_value: "0"
+  # When the GNSS last had a fix
+  - id: stand_in_fix_ms
+    type: uint32_t
+    initial_value: "0"
+
+script:
+  # The device list: whether the relay is a stand-in, and the gliders' keys if so
+  - id: stand_in_fetch
+    mode: single
+    then:
+      - if:
+          condition:
+            lambda: |-
+              return stand_in::fetch.busy || !receiver::clock_set() || !wifi::global_wifi_component->is_connected();
+          then:
+            - script.stop: stand_in_fetch
+      - lambda: |-
+          stand_in::fetch.busy = true;
+          stand_in::fetch.body = receiver::devices_request_json();
+          stand_in::fetch.signature = relay_firmware::sign(id(firmware_key), stand_in::fetch.body);
+      - http_request.post:
+          url: ${worker_url}/api/receiver/devices
+          request_headers:
+            Content-Type: application/json
+            X-Signature: !lambda return stand_in::fetch.signature.c_str();
+          body: !lambda return stand_in::fetch.body;
+          capture_response: true
+          max_response_buffer_size: 16kB
+          on_response:
+            then:
+              - lambda: |-
+                  stand_in::fetch.busy = false;
+                  stand_in::apply_answer(response->status_code, body);
+              - script.execute: stand_in_upload
+          on_error:
+            then:
+              - lambda: |-
+                  ESP_LOGW("stand_in", "Fetching the device list failed");
+                  stand_in::fetch.busy = false;
+              - script.execute: stand_in_upload
+  # The saved flights, oldest first, one post at a time
+  - id: stand_in_upload
+    mode: single
+    then:
+      - if:
+          condition:
+            lambda: |-
+              return stand_in::upload.busy || !wifi::global_wifi_component->is_connected() ||
+                     !stand_in::prepare_upload(id(firmware_key));
+          then:
+            - script.stop: stand_in_upload
+      - http_request.post:
+          url: ${worker_url}/api/flights
+          request_headers:
+            Content-Type: application/json
+            X-Signature: !lambda return stand_in::upload.signature.c_str();
+          body: !lambda return stand_in::upload.body;
+          capture_response: true
+          on_response:
+            then:
+              - lambda: |-
+                  if (stand_in::finish_upload(response->status_code))
+                    id(stand_in_more).execute();
+          on_error:
+            then:
+              - lambda: |-
+                  ESP_LOGW("stand_in", "Posting a flight failed; it is posted again later");
+                  stand_in::upload.busy = false;
+  # The next flight, once the script that posted the last has ended
+  - id: stand_in_more
+    then:
+      - delay: 100ms
+      - script.execute: stand_in_upload
+
+interval:
+  - interval: 1min
+    then:
+      - lambda: |-
+          const uint32_t now = App.get_loop_component_start_time();
+          stand_in::check_expiry();
+          if (id(gnss).get_age(gps::GPS_FIELD_LOCATION) < 3000)
+            id(stand_in_fix_ms) = now;
+          if (id(stand_in_window_ms) != 0 && now - id(stand_in_window_ms) < 15 * 60 * 1000)
+            return;
+          if (wifi::global_wifi_component->is_connected()) {
+            // Already on Wi-Fi: post and fetch without a new window
+            if (stand_in::saved.count != 0)
+              id(stand_in_upload).execute();
+            return;
+          }
+          const bool no_fix = now - id(stand_in_fix_ms) >= 60 * 1000;
+          const bool due = !id(flying).state &&
+                           (stand_in::saved.count != 0 ||
+                            (stand_in::active() &&
+                             (stand_in::last_fetch_ms == 0 || now - stand_in::last_fetch_ms >= 60 * 60 * 1000)));
+          if (!no_fix && !due)
+            return;
+          ESP_LOGI("stand_in", "Asking for Wi-Fi: %s", no_fix ? "no GNSS fix" : "flights to post or the list is old");
+          id(stand_in_window_ms) = now;
+          id(wifi_requested) = true;

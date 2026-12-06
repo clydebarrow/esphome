@@ -17,6 +17,8 @@
 #
 # The radio, SPI and LoRa pins are the same as the Wireless Stick Lite V3's (tug-relay-common.yaml).
 #
+# While Admin has made it one, the relay also stands in for the clubhouse receiver (tug-relay-stand-in.yaml).
+#
 # Wi-Fi is on for the first 5 minutes after it starts, and then off, to save power and keep the 3V3 line free of
 # Wi-Fi's current peaks. In that time it asks the Worker for newer firmware, and installs it if there is some: publish
 # the .ota.bin in the Worker's Admin. Wi-Fi stays on past 5 minutes while an install is running, or while something is
@@ -34,6 +36,8 @@ substitutions:
 packages:
   relay: !include tug-relay-wsl-uart.yaml
   relay_key: !include relay.yaml
+  # Stands in for the clubhouse receiver while Admin says so
+  stand_in: !include tug-relay-stand-in.yaml
 
 esphome:
   name: tug-relay-tracker
@@ -77,6 +81,7 @@ esphome:
 wifi:
   on_connect:
     - script.execute: check_firmware
+    - script.execute: stand_in_fetch
 
 ota:
   - platform: http_request
@@ -267,7 +272,7 @@ interval:
               - not: api.connected
               - lambda: |-
                   return App.get_loop_component_start_time() - id(wifi_window_start) >= 5 * 60 * 1000 &&
-                         !relay_firmware::check.busy;
+                         !relay_firmware::check.busy && !stand_in::busy();
           then:
             - logger.log:
                 tag: firmware
@@ -301,6 +306,7 @@ interval:
                   wifi.connected:
                 then:
                   - script.execute: check_firmware
+                  - script.execute: stand_in_fetch
   - interval: 1s
     then:
       - lambda: |-
