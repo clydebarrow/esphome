@@ -14,8 +14,19 @@ packages:
 
 esphome:
   name: tug-d1001
+  includes:
+    - d1001_power.h
   # A list, added to tug-common.yaml's
   on_boot:
+    # Woken from sleep by the green button: starts only if the button is still held a second into the start, and
+    # otherwise sleeps again, so a knock doesn't start it
+    - priority: 1000
+      then:
+        - lambda: |-
+            if (d1001_power::woken_but_not_held(1000)) {
+              ESP_LOGI("power", "The button was not held; sleeping again");
+              d1001_power::sleep_until_pressed();
+            }
     - priority: -100
       then:
         - pcf8563.read_time: rtc
@@ -44,7 +55,8 @@ tug_logger:
     - lambda: App.safe_reboot();
 
 # Holding the green button for 3 s powers off. With external power the device can't cut its own power, so it releases
-# power hold and sleeps: unplugging it then turns it off, and pressing the button wakes it.
+# power hold and sleeps, with the backlight off and the C6 in reset: unplugging it then turns it off, and holding the
+# button for about 2 s starts it again.
 binary_sensor:
   - id: !extend power_button
     # Also the wake pin below
@@ -127,6 +139,9 @@ script:
       - lvgl.label.update:
           id: power_down_label
           text: Release to power off
+      # Before the shutdown hooks, which close the UART
+      - script.execute: before_sleep
+      - script.wait: before_sleep
       # Saves a flight in progress, and unmounts the SD card
       - lambda: App.run_safe_shutdown_hooks();
       - delay: 500ms
@@ -136,6 +151,12 @@ script:
       # Still running, so external power is on. A pressed button would wake it at once
       - delay: 1s
       - script.execute: sleep_script
+  # Run as the device powers off or goes to sleep; tug-d1001-lora.yaml adds the relay's sleep
+  - id: before_sleep
+    then:
+      - logger.log:
+          tag: power
+          format: Going to sleep
   # The Shut down button in Settings
   - id: shutdown_script
     mode: single
@@ -145,6 +166,9 @@ script:
           id: power_down_label
           hidden: false
           text: Powering off
+      # Before the shutdown hooks, which close the UART
+      - script.execute: before_sleep
+      - script.wait: before_sleep
       # Saves a flight in progress, and unmounts the SD card
       - lambda: App.run_safe_shutdown_hooks();
       - delay: 500ms
@@ -152,14 +176,14 @@ script:
       # Still running, so external power is on
       - delay: 1s
       - script.execute: sleep_script
-  # With power hold released: unplugging turns the device off, and the green button wakes it
+  # With power hold released: unplugging turns the device off, and holding the green button starts it again
   - id: sleep_script
     mode: single
     then:
       - lvgl.label.update:
           id: power_down_label
           hidden: false
-          text: Unplug to power off, or press the button to start again
+          text: Unplug to power off, or hold the button to start again
       - delay: 3s
       - light.turn_off:
           id: backlight

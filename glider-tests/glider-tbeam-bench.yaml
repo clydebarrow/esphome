@@ -1,0 +1,21 @@
+# glider-tbeam.yaml on the bench: also joins the bench networks, below the SkyEcho, with the API for logs and ESPHome
+# updates over Wi-Fi, and a button for the fake takeoff or landing. Never publish this build: it holds the networks'
+# passwords and the API key.
+packages:
+  tracker: !include glider-tbeam.yaml
+  bench_wifi:
+    wifi:
+      networks: !include ../../../my-devices/wifi-networks.yaml
+
+api:
+  reboot_timeout: 0s
+  encryption: !include ../../../my-devices/api-encryption.yaml
+
+ota:
+  - platform: esphome
+
+button:
+  - platform: template
+    name: Fake takeoff or landing
+    on_press:
+      - lambda: id(tracker).fake_takeoff_or_landing();

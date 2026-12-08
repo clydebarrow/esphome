@@ -8,7 +8,8 @@
 #   is in its tug file, so the relay learns it from the source of the tug's packets; until the tug has sent one,
 #   nothing goes to it.
 # - Packets from the tug to the relay's own address (0x00FE) are for the relay, not LoRa: a 'W' asks for Wi-Fi
-#   (relay_fix.h), which a relay with Wi-Fi acts on and the others ignore.
+#   (relay_fix.h), which a relay with Wi-Fi acts on and the others ignore; a 'Z' says the display is going to sleep,
+#   which tug-relay-tracker.yaml acts on.
 # - A relay that also listens for FLARM on the same radio (tug-relay-tracker.yaml) takes the radio back for LoRa before
 #   each packet from the tug goes out (relay_radio.h).
 substitutions:
@@ -25,6 +26,10 @@ globals:
     initial_value: "0"
   # Set when the tug asks for the relay's Wi-Fi; a relay that has Wi-Fi turns it on and clears this
   - id: wifi_requested
+    type: bool
+    initial_value: "false"
+  # Set when the display says it is going to sleep; a relay that can sleep acts on it
+  - id: sleep_requested
     type: bool
     initial_value: "false"
 
@@ -50,6 +55,9 @@ esphome:
                   if (got == 5 && data.size() == 5 && header[4] == 'W') {
                     ESP_LOGI("relay", "The tug asks for Wi-Fi");
                     id(wifi_requested) = true;
+                  } else if (got == 5 && data.size() == 5 && header[4] == 'Z') {
+                    ESP_LOGI("relay", "The display is going to sleep");
+                    id(sleep_requested) = true;
                   } else {
                     ESP_LOGW("relay", "Unexpected packet of %zu bytes for the relay", data.size());
                   }
@@ -89,12 +97,14 @@ logger:
   level: DEBUG
 
 spi:
-  clk_pin: GPIO9
-  mosi_pin: GPIO10
-  miso_pin: GPIO11
+  - id: radio_spi
+    clk_pin: GPIO9
+    mosi_pin: GPIO10
+    miso_pin: GPIO11
 
 sx126x:
   id: radio
+  spi_id: radio_spi
   cs_pin: GPIO8
   rst_pin: GPIO12
   busy_pin: GPIO13

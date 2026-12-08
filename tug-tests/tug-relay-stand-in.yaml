@@ -76,14 +76,15 @@ globals:
     initial_value: "0"
 
 script:
-  # The device list: whether the relay is a stand-in, and the gliders' keys if so
+  # The device list: whether the relay is a stand-in, and the gliders' keys if so. Without a GNSS fix the relay has no
+  # clock: the request is still sent, the Worker refuses it, and its answer's date sets the clock for a second try.
   - id: stand_in_fetch
     mode: single
     then:
       - if:
           condition:
             lambda: |-
-              return stand_in::fetch.busy || !receiver::clock_set() || !wifi::global_wifi_component->is_connected();
+              return stand_in::fetch.busy || !wifi::global_wifi_component->is_connected();
           then:
             - script.stop: stand_in_fetch
       - lambda: |-
@@ -98,10 +99,23 @@ script:
           body: !lambda return stand_in::fetch.body;
           capture_response: true
           max_response_buffer_size: 16kB
+          collect_headers:
+            - date
           on_response:
             then:
               - lambda: |-
                   stand_in::fetch.busy = false;
+                  if (!receiver::clock_set()) {
+                    if (receiver::set_clock_from_http_date(response->get_response_header("date"))) {
+                      ESP_LOGI("stand_in", "Clock set from the Worker's answer");
+                      if (response->status_code == 400) {
+                        id(stand_in_refetch).execute();
+                        return;
+                      }
+                    } else {
+                      ESP_LOGW("stand_in", "The clock is not set, and the Worker's answer has no usable date");
+                    }
+                  }
                   stand_in::apply_answer(response->status_code, body);
               - script.execute: stand_in_upload
           on_error:
@@ -138,6 +152,11 @@ script:
               - lambda: |-
                   ESP_LOGW("stand_in", "Posting a flight failed; it is posted again later");
                   stand_in::upload.busy = false;
+  # The device list again, once the fetch that set the clock has ended
+  - id: stand_in_refetch
+    then:
+      - delay: 100ms
+      - script.execute: stand_in_fetch
   # The next flight, once the script that posted the last has ended
   - id: stand_in_more
     then:

@@ -16,6 +16,9 @@ static constexpr uint8_t TYPE = 'G';
 /// From the display to the relay's address: a packet of this one byte asks the relay to turn its Wi-Fi on for 5
 /// minutes and check for firmware (tug-relay-tracker.yaml). tug-relay-common.yaml takes it off the link.
 static constexpr uint8_t WIFI_REQUEST = 'W';
+/// From the display to the relay's address, as it goes into deep sleep: the relay may sleep too, once the display's TX
+/// line has gone low, and wakes when it goes high again (tug-relay-tracker.yaml). Others ignore it.
+static constexpr uint8_t SLEEP_REQUEST = 'Z';
 
 enum Flags : uint8_t {
   FLAG_LOCATION = 1,

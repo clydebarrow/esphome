@@ -1,7 +1,7 @@
 # The tug's LoRa relay on a Heltec Wireless Tracker V1.1 (HTIT-Tracker: ESP32-S3, SX1262, UC6580 GNSS), wired to the
 # tug's display by a UART as tug-relay-wsl-uart.yaml is. Its GNSS is a backup to the SkyEcho: once a second the relay
 # sends the display its fix over the same link (relay_fix.h), from its own address, never over LoRa. The tracker's
-# own screen is not used.
+# own screen shows the relay's status, with whether it stands in for the receiver and its flights to post.
 #
 # While the tug flies, the relay also listens for FLARM on its LoRa radio (flarm_receiver), and sends the display each
 # aircraft it hears, once a second, over the same link (relay_fix::Traffic). It never transmits on FLARM. The radio is
@@ -29,6 +29,7 @@ substitutions:
   # "true" listens for FLARM on the ground too, for a test on the bench: esphome -s flarm_on_ground true ...
   flarm_on_ground: "false"
   display_tx_pin: GPIO5
+  # Also relay_sleep::RX_PIN
   display_rx_pin: GPIO4
 
 # The relay's key for firmware updates, and the Worker's address: in the Worker's Admin, add a tug relay and save its
@@ -44,8 +45,15 @@ esphome:
   includes:
     - relay_fix.h
     - relay_firmware.h
+    - relay_sleep.h
   on_boot:
     - lambda: |-
+        // Woken by the display's TX line going high (the sleep interval below). The sleep request stands until the line
+        // has been high for 10 s, so a display that sleeps again at once takes the relay with it.
+        if (relay_sleep::woken_by_display()) {
+          id(sleep_requested) = true;
+          ESP_LOGI("relay", "Woken by the display");
+        }
         // Until the speed says flying (binary_sensor flying); on the bench, from the start
         id(flarm).set_listening(${flarm_on_ground});
         // Back to LoRa before each packet the tug sends; held there a while for an answer, unless it was broadcast
@@ -190,7 +198,10 @@ logger:
 switch:
   - platform: gpio
     id: vext
-    pin: GPIO3
+    # Held, so it stays off while the relay sleeps
+    pin:
+      number: GPIO3
+      hold_state: true
     restore_mode: ALWAYS_ON
     setup_priority: 900
   # The GNSS reset, active low: held high
@@ -258,8 +269,55 @@ output:
   - platform: gpio
     id: board_led
     pin: GPIO18
+  # The screen's backlight
+  - platform: ledc
+    id: backlight_pwm
+    pin: GPIO21
 
 interval:
+  # Sleeps while the display does: after the display's 'Z', once its TX line has been low (it has stopped) for half a
+  # second. A line high for 10 s means the display stayed up, and the request lapses. Not while standing in for the
+  # receiver, or holding flights to post. Wakes when the line goes high, as the display starts.
+  - interval: 100ms
+    then:
+      - lambda: |-
+          static uint32_t low_since = 0, high_since = 0;
+          const uint32_t now = App.get_loop_component_start_time();
+          if (!id(sleep_requested)) {
+            low_since = high_since = 0;
+            return;
+          }
+          if (stand_in::active() || stand_in::saved.count != 0) {
+            ESP_LOGI("relay", "Not sleeping: standing in for the receiver");
+            id(sleep_requested) = false;
+            return;
+          }
+          if (relay_sleep::line_high()) {
+            low_since = 0;
+            if (high_since == 0)
+              high_since = now;
+            else if (now - high_since >= 10000) {
+              ESP_LOGI("relay", "The display is up; not sleeping");
+              id(sleep_requested) = false;
+            }
+            return;
+          }
+          high_since = 0;
+          if (low_since == 0) {
+            low_since = now;
+            return;
+          }
+          if (now - low_since < 500)
+            return;
+          ESP_LOGI("relay", "Sleeping until the display wakes");
+          // The screen's backlight, held off; Vext powers the screen itself
+          gpio_set_direction(GPIO_NUM_21, GPIO_MODE_OUTPUT);
+          gpio_set_level(GPIO_NUM_21, 0);
+          gpio_hold_en(GPIO_NUM_21);
+          id(vext).turn_off();
+          id(radio).set_mode_sleep();
+          delay(20);
+          relay_sleep::sleep_until_line_high();
   # The Wi-Fi window: a check again each minute if the last one failed, and Wi-Fi off once 5 minutes are up
   - interval: 1min
     then:
@@ -288,6 +346,8 @@ interval:
             - lambda: |-
                 id(wifi_requested) = false;
                 id(wifi_window_start) = App.get_loop_component_start_time();
+                // Checked again, though it was checked at the start
+                id(firmware_checked) = false;
             - if:
                 condition:
                   wifi.enabled:
@@ -369,3 +429,94 @@ interval:
           } else {
             ESP_LOGI("gnss", "No fix: %u satellites", unsigned(gps.satellites));
           }
+
+# The tracker's screen (as glider-tests/htit-tracker-board.yaml): 160x80, powered by Vext, lit all the time the relay
+# is awake
+spi:
+  - id: screen_spi
+    clk_pin: GPIO41
+    mosi_pin: GPIO42
+
+light:
+  - platform: monochromatic
+    id: backlight
+    output: backlight_pwm
+    restore_mode: ALWAYS_ON
+    default_transition_length: 0s
+
+font:
+  - file: {type: gfonts, family: Roboto Mono, weight: 500}
+    id: small
+    size: 12
+
+display:
+  - platform: mipi_spi
+    id: screen
+    spi_id: screen_spi
+    model: ST7735
+    dimensions:
+      width: 80
+      height: 160
+      # In the controller's 132x162 memory
+      offset_width: 26
+      offset_height: 1
+      pad_width: 26
+      pad_height: 1
+    # As the relay is mounted, turned round from the tracker's
+    rotation: 270
+    invert_colors: true
+    color_order: BGR
+    cs_pin: GPIO38
+    dc_pin: GPIO40
+    reset_pin: GPIO39
+    data_rate: 40MHz
+    update_interval: 1s
+    lambda: |-
+      const Color green(0x00FF00), orange(0xFF8000);
+      const int row = 13;
+      int y = 0;
+      it.fill(Color::BLACK);
+      // Standing in for the receiver, or not
+      if (stand_in::active()) {
+        it.printf(0, y, id(small), green, "STAND-IN  %u gliders", unsigned(stand_in::list.count));
+      } else {
+        it.printf(0, y, id(small), Color::WHITE, "Relay");
+      }
+      y += row;
+      // Flights saved and not yet posted, and summaries heard and not yet answered
+      unsigned heard = 0;
+      for (const auto &seen : stand_in::seen) {
+        if (seen.count != 0)
+          heard++;
+      }
+      it.printf(0, y, id(small), stand_in::saved.count != 0 ? orange : Color::WHITE, "To post %u  heard %u",
+                unsigned(stand_in::saved.count), heard);
+      y += row;
+      if (stand_in::active()) {
+        const int64_t left = int64_t(stand_in::list.until) - int64_t(::time(nullptr));
+        if (!receiver::clock_set()) {
+          it.printf(0, y, id(small), Color::WHITE, "Ends: no clock yet");
+        } else if (left > 0) {
+          it.printf(0, y, id(small), Color::WHITE, "Ends in %ud %uh", unsigned(left / 86400),
+                    unsigned(left / 3600 % 24));
+        } else {
+          it.printf(0, y, id(small), orange, "Ended");
+        }
+      }
+      y += row;
+      const bool fix = id(gnss).get_age(gps::GPS_FIELD_LOCATION) < 3000;
+      it.printf(0, y, id(small), fix ? Color::WHITE : orange, "GPS %s, %u sats", fix ? "fix" : "no fix",
+                unsigned(id(gnss).get_data().satellites));
+      y += row;
+      if (wifi::global_wifi_component->is_connected()) {
+        char ssid[wifi::SSID_BUFFER_SIZE];
+        it.printf(0, y, id(small), Color::WHITE, "WiFi %s", wifi::global_wifi_component->wifi_ssid_to(ssid));
+      } else {
+        it.printf(0, y, id(small), Color::WHITE, "WiFi %s", wifi::global_wifi_component->is_disabled() ? "off" : "...");
+      }
+      y += row;
+      if (id(tug_address) != 0) {
+        it.printf(0, y, id(small), Color::WHITE, "Tug 0x%04X%s", id(tug_address), id(flying).state ? "  flying" : "");
+      } else {
+        it.printf(0, y, id(small), orange, "No tug yet");
+      }
