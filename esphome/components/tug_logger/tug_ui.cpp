@@ -41,7 +41,7 @@ static constexpr uint32_t COLOR_WARNING = 0xB02020;
 // The Wi-Fi component takes a command on its next loop, so the list is read again on the second tick after one
 static constexpr uint8_t WIFI_LIST_REFRESH_TICKS = 2;
 // The most of a network's name that the status bar shows
-static constexpr size_t STATUS_SSID_LENGTH = 16;
+static constexpr size_t STATUS_SSID_LENGTH = 12;
 // The most a pilot can enter as a release height
 static constexpr long MAX_ENTERED_ALTITUDE_FT = 20000;
 
@@ -188,10 +188,13 @@ void TugUi::show_(lvgl::LvPageType *page) { this->w_.lvgl->show_page(page->index
 
 void TugUi::set_status_() {
   auto *logger = this->logger_;
-  // Three rows, which the label is sized for: the links, with the time beside them, then the day's counts, then
-  // anything wrong
+  // Three rows, which the label is sized for: the tug and the links, with the time beside them, then the day's counts,
+  // then anything wrong
   lv_label_set_text(this->w_.status_time, logger->clock_text().c_str());
-  std::string status;
+  // The tug in use first, as the pilot may have changed it
+  std::string status = logger->tug_registration();
+  if (!status.empty())
+    status += "   ";
   switch (logger->gps_source()) {
     case GpsSource::GPS_SOURCE_SKYECHO:
       status += "GPS SkyEcho";
