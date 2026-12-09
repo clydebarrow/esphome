@@ -51,5 +51,13 @@ script:
             gpio_set_level(GPIO_NUM_54, 0);
             gpio_hold_en(GPIO_NUM_54);
           });
+      - script.execute: before_sleep
+      - script.wait: before_sleep
       # Also saves a flight in progress, and unmounts the SD card
       - deep_sleep.enter: sleeper
+  # Run as the device goes to sleep; tug-wave8-lora.yaml adds the relay's sleep
+  - id: before_sleep
+    then:
+      - logger.log:
+          tag: power
+          format: Going to sleep
