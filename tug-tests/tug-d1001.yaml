@@ -18,13 +18,14 @@ esphome:
     - d1001_power.h
   # A list, added to tug-common.yaml's
   on_boot:
-    # Woken from sleep by the green button: starts only if the button is still held a second into the start, and
+    # Woken from sleep by the green button: starts only if the button is still held half a second into the start, and
     # otherwise sleeps again, so a knock doesn't start it
     - priority: 1000
       then:
         - lambda: |-
-            if (d1001_power::woken_but_not_held(1000)) {
+            if (d1001_power::woken_but_not_held(500)) {
               ESP_LOGI("power", "The button was not held; sleeping again");
+              d1001_power::clear_boot_count();
               d1001_power::sleep_until_pressed();
             }
     - priority: -100
@@ -139,18 +140,10 @@ script:
       - lvgl.label.update:
           id: power_down_label
           text: Release to power off
-      # Before the shutdown hooks, which close the UART
-      - script.execute: before_sleep
-      - script.wait: before_sleep
-      # Saves a flight in progress, and unmounts the SD card
-      - lambda: App.run_safe_shutdown_hooks();
-      - delay: 500ms
-      - switch.turn_off: power_hold
+      # The button itself keeps the power on while it is held
       - wait_until:
           binary_sensor.is_off: power_button
-      # Still running, so external power is on. A pressed button would wake it at once
-      - delay: 1s
-      - script.execute: sleep_script
+      - script.execute: power_off
   # Run as the device powers off or goes to sleep; tug-d1001-lora.yaml adds the relay's sleep
   - id: before_sleep
     then:
@@ -166,17 +159,29 @@ script:
           id: power_down_label
           hidden: false
           text: Powering off
-      # Before the shutdown hooks, which close the UART
-      - script.execute: before_sleep
-      - script.wait: before_sleep
-      # Saves a flight in progress, and unmounts the SD card
-      - lambda: App.run_safe_shutdown_hooks();
-      - delay: 500ms
-      - switch.turn_off: power_hold
-      # Still running, so external power is on
-      - delay: 1s
-      - script.execute: sleep_script
-  # With power hold released: unplugging turns the device off, and holding the green button starts it again
+      - script.execute: power_off
+  # Off on battery, or asleep on external power. The shutdown hooks come last: they save a flight in progress and
+  # unmount the SD card, and the device must not run on after them. before_sleep comes first, as the hooks close the
+  # UART.
+  - id: power_off
+    mode: single
+    then:
+      - if:
+          condition:
+            binary_sensor.is_on: external_power
+          then:
+            - script.execute: sleep_script
+          else:
+            - script.execute: before_sleep
+            - script.wait: before_sleep
+            - lambda: App.run_safe_shutdown_hooks();
+            - switch.turn_off: power_hold
+            # Still running, so the power did not go: asleep at once, as the hooks have run
+            - delay: 1s
+            - lambda: |-
+                d1001_power::hold_for_sleep();
+                d1001_power::sleep_until_pressed();
+  # Unplugging turns the device off, and holding the green button starts it again
   - id: sleep_script
     mode: single
     then:
@@ -188,16 +193,10 @@ script:
       - light.turn_off:
           id: backlight
           transition_length: 0s
-      # Hold the backlight off now, and the C6 in reset at the last moment: esp_hosted aborts if it sees the C6 go away
-      - lambda: |-
-          gpio_set_direction(GPIO_NUM_14, GPIO_MODE_OUTPUT);
-          gpio_set_level(GPIO_NUM_14, 0);
-          gpio_hold_en(GPIO_NUM_14);
-          esp_deep_sleep_register_hook(+[]() {
-            gpio_set_direction(GPIO_NUM_13, GPIO_MODE_OUTPUT);
-            gpio_set_level(GPIO_NUM_13, 0);
-            gpio_hold_en(GPIO_NUM_13);
-          });
+      - script.execute: before_sleep
+      - script.wait: before_sleep
+      - lambda: d1001_power::hold_for_sleep();
+      # Runs the shutdown hooks, then sleeps
       - deep_sleep.enter: sleeper
 
 # The backlight dims after 2 minutes without a touch, except in flight: LVGL pauses, so the touch that wakes it isn't

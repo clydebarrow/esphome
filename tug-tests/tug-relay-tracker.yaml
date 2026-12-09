@@ -91,15 +91,41 @@ wifi:
     - script.execute: check_firmware
     - script.execute: stand_in_fetch
 
+# The screen shows the progress, drawn from the callbacks: the install holds up the main loop
 ota:
   - platform: http_request
     id: ota_http
+    on_begin:
+      - lambda: |-
+          id(ota_percent) = 0;
+          id(backlight_pwm).set_level(1.0f);
+          id(screen).update();
+    on_progress:
+      - lambda: |-
+          id(ota_percent) = int(x);
+          id(screen).update();
+    on_end:
+      - lambda: |-
+          id(ota_percent) = 100;
+          id(screen).update();
+    on_error:
+      - lambda: id(ota_percent) = -1;
+    on_abort:
+      - lambda: id(ota_percent) = -1;
 
 http_request:
   verify_ssl: true
   timeout: 10s
 
 globals:
+  # The progress of an update being installed, or -1
+  - id: ota_percent
+    type: int
+    initial_value: "-1"
+  # The screen is dark while the display is off, as when it sleeps on USB and the relay stays up
+  - id: screen_dark
+    type: bool
+    initial_value: "true"
   # When the Wi-Fi window started: at boot, or when the tug last asked
   - id: wifi_window_start
     type: uint32_t
@@ -275,6 +301,39 @@ output:
     pin: GPIO21
 
 interval:
+  # The screen and its backlight off once the display's TX line has been low for half a second, and on again once it
+  # has been high for 2 s: the line is high for a moment while a display woken by a knock starts and sleeps again
+  - interval: 100ms
+    then:
+      - lambda: |-
+          static uint32_t low_since = 0, high_since = 0;
+          static bool first = true;
+          const uint32_t now = App.get_loop_component_start_time();
+          bool dark = id(screen_dark);
+          if (relay_sleep::line_high()) {
+            low_since = 0;
+            if (high_since == 0)
+              high_since = now;
+            if (now - high_since >= 2000)
+              dark = false;
+          } else {
+            high_since = 0;
+            if (low_since == 0)
+              low_since = now;
+            if (now - low_since >= 500)
+              dark = true;
+          }
+          if (dark == id(screen_dark) && !first)
+            return;
+          first = false;
+          id(screen_dark) = dark;
+          if (dark) {
+            ESP_LOGI("relay", "The display is off; the screen is dark");
+            id(backlight).turn_off().perform();
+            id(screen).update();
+          } else {
+            id(backlight).turn_on().perform();
+          }
   # Sleeps while the display does: after the display's 'Z', once its TX line has been low (it has stopped) for half a
   # second. A line high for 10 s means the display stayed up, and the request lapses. Not while standing in for the
   # receiver, or holding flights to post. Wakes when the line goes high, as the display starts.
@@ -448,6 +507,10 @@ font:
   - file: {type: gfonts, family: Roboto Mono, weight: 500}
     id: small
     size: 12
+  - file: {type: gfonts, family: Roboto Mono, weight: 500}
+    id: large
+    size: 20
+    glyphs: "Updating 0123456789%"
 
 display:
   - platform: mipi_spi
@@ -476,6 +539,13 @@ display:
       const int row = 13;
       int y = 0;
       it.fill(Color::BLACK);
+      if (id(ota_percent) >= 0) {
+        it.printf(it.get_width() / 2, it.get_height() / 2, id(large), Color::WHITE, TextAlign::CENTER, "Updating %d%%",
+                  id(ota_percent));
+        return;
+      }
+      if (id(screen_dark))
+        return;
       // Standing in for the receiver, or not
       if (stand_in::active()) {
         it.printf(0, y, id(small), green, "STAND-IN  %u gliders", unsigned(stand_in::list.count));
