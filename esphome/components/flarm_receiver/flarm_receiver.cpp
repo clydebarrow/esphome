@@ -597,6 +597,7 @@ void FlarmReceiver::on_frame(std::span<const uint8_t> frame, float rssi) {
   if (this->transmit_ && target.address == this->own_address_) {
     ESP_LOGW(TAG, "Own address heard %" PRIu32 " ms after sending: channel %d, RSSI %.1f dBm",
              now - this->last_transmit_ms_, this->channel_, rssi);
+    this->own_count_++;
     this->own_flarm_heard_from_(target.address);
     return;
   }
@@ -612,8 +613,10 @@ void FlarmReceiver::on_frame(std::span<const uint8_t> frame, float rssi) {
     }
     switch (this->own_flarm_.on_packet(target.address, distance, height, this->ground_speed_, target.speed, now)) {
       case OwnFlarmFilter::Result::OWN:
+        this->own_count_++;
         return;
       case OwnFlarmFilter::Result::LEARNED:
+        this->own_count_++;
         // Not certain enough to stop sending: only the same address does that
         ESP_LOGI(TAG, "%06" PRIX32 " stayed beside this aircraft on the ground: it is taken as its own FLARM",
                  target.address);

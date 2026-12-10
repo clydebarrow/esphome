@@ -121,7 +121,10 @@ class FlarmReceiver : public Component,
   /// Called with each NMEA sentence sent, "\r\n" included
   template<typename F> void add_on_nmea_callback(F &&callback) { this->nmea_callback_.add(std::forward<F>(callback)); }
 
+  /// Packets taken as traffic
   uint32_t get_packet_count() const { return this->packet_count_; }
+  /// Packets dropped as this aircraft's own FLARM's
+  uint32_t get_own_count() const { return this->own_count_; }
   /// Frames with a good CRC, decoded or not; without the time none can be decoded
   uint32_t get_frame_count() const { return this->frame_count_; }
   uint32_t get_transmit_count() const { return this->transmit_count_; }
@@ -237,6 +240,7 @@ class FlarmReceiver : public Component,
   uint32_t frame_count_{0};
   uint32_t bad_frame_count_{0};
   uint32_t echo_count_{0};
+  uint32_t own_count_{0};
   uint8_t last_sent_frame_[LEGACY_FRAME_SIZE]{};
   bool last_sent_valid_{false};
   int channel_{-1};
