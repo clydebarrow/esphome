@@ -40,7 +40,12 @@ class SX126xCommands {
                    float &snr);
   // The power on the channel at this moment, in dBm, while receiving
   float read_rssi_instant();
+  // True if the last mode command put the chip in receive mode
+  bool receiving() const { return this->receiving_; }
   static uint32_t bandwidth_hz(SX126xBw bw);
+  // The time from the start of a preamble until the header (LoRa) or sync word (FSK) is valid, with one symbol or byte
+  // to spare. With an implicit LoRa header no header is flagged, so it covers the whole packet.
+  static uint32_t preamble_hold_ms(const RadioProfile &profile);
   static uint16_t ramp_us(uint8_t ramp);
 
  private:
@@ -51,5 +56,6 @@ class SX126xCommands {
   void write_register_(uint16_t reg, const uint8_t *data, uint8_t size);
   static void encode_packet_params(const RadioProfile &profile, AppliedProfile &applied);
   SX126xSpiDevice spi_device_;
+  bool receiving_{false};
 };
 }  // namespace esphome::sx126x

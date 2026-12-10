@@ -45,6 +45,8 @@ class SdSpi : public storage::BlockDevice,
   CardType get_card_type() const { return this->type_; }
 
  protected:
+  static constexpr uint32_t CHECK_INTERVAL_ID = 0;
+
   storage::StorageError device_read(uint32_t block, uint32_t offset, void *buf, uint32_t len) override;
   storage::StorageError device_program(uint32_t block, uint32_t offset, const void *buf, uint32_t len) override;
   storage::StorageError device_sync() override;
@@ -53,6 +55,7 @@ class SdSpi : public storage::BlockDevice,
   void start_init_();
   void init_step_();
   void finish_init_();
+  void init_failed_(const LogString *reason);
   void drop_card_();
   void set_fast_(bool fast);
 
@@ -65,17 +68,21 @@ class SdSpi : public storage::BlockDevice,
   bool read_data_(uint8_t *buf, uint32_t len);
   bool write_data_(uint8_t token, const uint8_t *buf);
   template<typename F> storage::StorageError write_sectors_(uint32_t sector, uint32_t count, F block_at);
+  // One attempt, without the retries and the status of write_sectors_()
+  template<typename F> storage::StorageError write_sectors_once_(uint32_t sector, uint32_t count, F block_at);
+  // One attempt to read count sectors at a card address
+  storage::StorageError read_sectors_(uint32_t address, uint32_t count, bool to_end, uint8_t *dst);
   bool card_ready_();
   int find_cached_(uint32_t sector) const;
   void uncache_(uint32_t sector, uint32_t count);
   storage::StorageError flush_run_(uint32_t max_sectors);
-  storage::StorageError flush_all_();
   uint32_t read_block_count_();
   uint8_t xfer_() { return this->transfer_byte(0xFF); }
   void receive_(uint8_t *buf, uint32_t len);
   void send_(const uint8_t *buf, uint32_t len);
   void set_warning_(bool warning);
   storage::StorageError fail_(storage::StorageError error);
+  void stop_loop_();
 
   GPIOPin *card_detect_pin_{nullptr};
   uint8_t *cache_data_{nullptr};      // cache_capacity_ sectors
@@ -83,11 +90,18 @@ class SdSpi : public storage::BlockDevice,
   uint32_t fast_rate_{0};
   uint32_t init_start_{0};
   uint32_t last_write_{0};
+  uint32_t dirty_since_{0};  // When the cache last went from empty to holding a sector
+  uint32_t next_flush_{0};   // The sector after the last run written from the cache
   uint16_t cache_capacity_{0};
   uint16_t cache_used_{0};
   CardState state_{CardState::CARD_STATE_NONE};
   CardType type_{CardType::CARD_TYPE_UNKNOWN};
-  bool fast_{false};
+  // Why cached data was lost since the last sync(), which reports it
+  storage::StorageError write_error_{storage::StorageError::STORAGE_ERROR_NONE};
+  bool init_warned_{false};      // This card already failed to start, so retries log at verbose level
+  bool warning_pending_{false};  // warning_ was set off the main loop, for loop() to apply
+  bool warning_{false};          // The last state asked for
+  HighFrequencyLoopRequester high_freq_;
 };
 
 }  // namespace esphome::sd_spi

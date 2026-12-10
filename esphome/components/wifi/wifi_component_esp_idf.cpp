@@ -1173,7 +1173,8 @@ void WiFiComponent::wifi_process_event_(IDFWiFiEvent *data) {
       return;
     }
     const bool leaving = it.reason == WIFI_REASON_ASSOC_LEAVE || it.reason == WIFI_REASON_STA_LEAVING;
-    ExpectedLeave expected = s_expected_disconnect.consume_disconnect(it.bssid, leaving);
+    ExpectedLeave expected =
+        s_expected_disconnect.consume_disconnect(it.bssid, leaving || it.reason == WIFI_REASON_AUTH_LEAVE);
     // Leaving is only ever our own doing. With ESP-Hosted the event comes late, after the next attempt has begun, and
     // must not count as that attempt failing. So must the result of an earlier attempt, for another network.
     if (expected == ExpectedLeave::EXPECTED_LEAVE_NONE && s_sta_connecting &&

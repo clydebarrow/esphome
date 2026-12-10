@@ -32,6 +32,8 @@ enum class FsError : int8_t {
   FS_ERROR_READ_ONLY = -11,
   FS_ERROR_DENIED = -12,
   FS_ERROR_CLOSED = -13,  // The handle is not open, or the media it was opened on is gone
+  FS_ERROR_BUSY =
+      -14,  // Called during another call on the filesystem or its device (from a log callback), or after shutdown
 };
 
 const LogString *fs_error_to_string(FsError error);
@@ -61,8 +63,8 @@ class Filesystem;
 #ifdef USE_FILESYSTEM_VFS
 class Vfs;
 
-/// A recursive lock, as the public calls use each other. On the main loop it feeds the watchdog while it waits, as
-/// a call on another task, such as format(), can take several seconds.
+/// A recursive lock, so a caller that holds mutex() can make calls. On the main loop it feeds the watchdog while it
+/// waits, as a call on another task, such as format(), can take several seconds.
 class FsMutex {
  public:
   FsMutex() : handle_(xSemaphoreCreateRecursiveMutexStatic(&this->buffer_)) {}
@@ -82,6 +84,10 @@ using FsMutex = storage::NullMutex;
 #endif
 
 /// A handle to an open file. It closes the file when destroyed; it can be moved but not copied.
+/// Positions and sizes are int32_t, so a file holds at most 2 GiB - 1 bytes.
+/// After writing, call close() and check its result: the last data is written then, and the destructor only logs a
+/// failure. Destroying or reassigning a handle during another call on its filesystem closes the file when that call
+/// returns.
 class File {
  public:
   File() = default;
@@ -89,7 +95,7 @@ class File {
   File &operator=(File &&other) noexcept;
   File(const File &) = delete;
   File &operator=(const File &) = delete;
-  ~File() { this->close(); }
+  ~File() { this->drop_(); }
 
   /// Read up to len bytes. Returns the number read (0 at the end of the file), or a negative FsError.
   int32_t read(void *buf, uint32_t len);
@@ -104,17 +110,19 @@ class File {
   FsError truncate();
   FsError close();
 
-  bool is_open() const { return this->fs_ != nullptr; }
+  /// False once closed, and once the media it was opened on is unmounted or changed.
+  bool is_open() const;
   explicit operator bool() const { return this->is_open(); }
 
  protected:
   friend class Filesystem;
-  File(Filesystem *fs, uint8_t slot, uint8_t mount) : fs_(fs), slot_(slot), mount_(mount) {}
+  File(Filesystem *fs, uint8_t slot, uint16_t mount) : fs_(fs), slot_(slot), mount_(mount) {}
   void take_(File &other);
+  void drop_();
 
   Filesystem *fs_{nullptr};
   uint8_t slot_{0};
-  uint8_t mount_{0};  // The mount the file was opened on
+  uint16_t mount_{0};  // The mount the file was opened on
 };
 
 /// A handle to an open directory, closed when destroyed.
@@ -125,7 +133,7 @@ class Dir {
   Dir &operator=(Dir &&other) noexcept;
   Dir(const Dir &) = delete;
   Dir &operator=(const Dir &) = delete;
-  ~Dir() { this->close(); }
+  ~Dir() { this->drop_(); }
 
   /** Read the next entry, skipping "." and "..".
    *
@@ -135,17 +143,19 @@ class Dir {
   FsError read_next(FileInfo &info, char *name, size_t name_size);
   FsError close();
 
-  bool is_open() const { return this->fs_ != nullptr; }
+  /// False once closed, and once the media it was opened on is unmounted or changed.
+  bool is_open() const;
   explicit operator bool() const { return this->is_open(); }
 
  protected:
   friend class Filesystem;
-  Dir(Filesystem *fs, uint8_t slot, uint8_t mount) : fs_(fs), slot_(slot), mount_(mount) {}
+  Dir(Filesystem *fs, uint8_t slot, uint16_t mount) : fs_(fs), slot_(slot), mount_(mount) {}
   void take_(Dir &other);
+  void drop_();
 
   Filesystem *fs_{nullptr};
   uint8_t slot_{0};
-  uint8_t mount_{0};
+  uint16_t mount_{0};
 };
 
 /** A filesystem on a block device.
@@ -154,6 +164,8 @@ class Dir {
  * media changes. Handles opened on earlier media fail with FS_ERROR_CLOSED as soon as the media changes. A mount
  * that fails is not tried again on the same media until mount() or format() is called. File and directory handles come
  * from fixed pools sized at build time; open() fails with FS_ERROR_TOO_MANY_OPEN when the pool is empty.
+ * Calls before setup(), or after setup() failed, return FS_ERROR_INVALID. A call made during another call on the
+ * filesystem, from a log callback, returns FS_ERROR_BUSY, as do calls after on_shutdown().
  *
  * Paths are absolute, with '/' between names. Calls block until done: on an SD card one can take hundreds of
  * milliseconds, and format() or space() several seconds on a large card.
@@ -167,9 +179,12 @@ class Filesystem : public Component {
 
   void setup() override;
   void dump_config() override;
+  /// After the block device, before the components that use the filesystem
+  float get_setup_priority() const override { return setup_priority::HARDWARE - 1.0f; }
   /// Close everything still open, so its data and directory entries reach the media before a restart.
   void on_shutdown() override;
 
+  /// At most 32 files and 8 directories; codegen checks the limits.
   void set_pool_sizes(uint8_t max_files, uint8_t max_dirs) {
     this->max_files_ = max_files;
     this->max_dirs_ = max_dirs;
@@ -193,10 +208,12 @@ class Filesystem : public Component {
   /// Mount now, trying again even when mounting this media failed before.
   FsError mount();
   /// Close what is open and unmount. Nothing is written when the media has changed since it was mounted.
-  void unmount();
+  /// Returns the first error from closing a file or directory.
+  FsError unmount();
 
-  bool is_mounted() const { return this->mounted_; }
+  bool is_mounted() const { return this->mounted_ && this->media_current_(); }
   FsMutex &mutex() { return this->mutex_; }
+  /// With vfs_path set, other tasks share it: hold mutex() across the call and this read.
   FsError last_error() const { return this->last_error_; }
   storage::BlockDevice *get_device() const { return this->device_; }
 
@@ -228,14 +245,58 @@ class Filesystem : public Component {
   virtual FsError fs_mkdir(const char *path) = 0;
   virtual FsError fs_space(uint64_t &total, uint64_t &free) = 0;
 
-  /// Mount if needed, unmounting first when the media changed. Returns the error to report, or NONE.
-  FsError ready_();
+  /// Holds the mutex for one public call and marks the filesystem busy, so a call made inside it from a log callback
+  /// is refused. So is a call made while the same task holds the device, such as from a log callback while the
+  /// driver works in its loop(); it is refused before it takes the mutex, which another task may hold while it waits
+  /// for the device.
+  class Call {
+   public:
+    // The mutex is locked directly: std::unique_lock::lock() can throw, which links in libstdc++'s error strings
+    explicit Call(Filesystem *fs) : fs_(fs) {
+      if (fs->device_->held_by_caller())
+        return;
+      fs->mutex_.lock();
+      this->locked_ = true;
+      this->entered_ = !fs->busy_;
+      fs->busy_ = true;
+    }
+    ~Call() {
+      if (this->entered_) {
+        if ((this->fs_->files_to_close_ | this->fs_->dirs_to_close_) != 0)
+          this->fs_->close_deferred_();
+        this->fs_->busy_ = false;
+      }
+      if (this->locked_)
+        this->fs_->mutex_.unlock();
+    }
+    Call(const Call &) = delete;
+    Call &operator=(const Call &) = delete;
+    /// False for a call made during another call, during setup() or after on_shutdown()
+    bool entered() const { return this->entered_; }
+
+   protected:
+    Filesystem *fs_;
+    bool locked_{false};
+    bool entered_{false};
+  };
+
+  /// FS_ERROR_INVALID before setup() or after it failed, FS_ERROR_BUSY when the call is not entered, else NONE.
+  FsError check_call_(const Call &call) const;
+  /// FS_ERROR_CLOSED when the handle is stale, FS_ERROR_BUSY when the call is not entered, else NONE.
+  FsError check_handle_(const Call &call, uint16_t mount) const;
+  /// Check the call, then mount if needed, unmounting first when the media changed. Returns the error to report.
+  FsError ready_(const Call &call);
+  FsError unmount_();
+  FsError mount_media_();
+  FsError mount_failed_(FsError error, const LogString *step);
   bool media_current_() const { return this->media_generation_ == this->device_->get_media_generation(); }
-  bool file_valid_(uint8_t mount) const {
+  bool file_valid_(uint16_t mount) const {
     return this->mounted_ && mount == this->mount_count_ && this->media_current_();
   }
-  FsError release_file_(uint8_t slot, uint8_t mount);
-  FsError release_dir_(uint8_t slot, uint8_t mount);
+  /// With defer, a close refused as busy is done when the outer call returns, and FS_ERROR_NONE is returned.
+  FsError release_file_(uint8_t slot, uint16_t mount, bool defer);
+  FsError release_dir_(uint8_t slot, uint16_t mount, bool defer);
+  void close_deferred_();
   FsError fail_(FsError error) {
     this->last_error_ = error;
     return error;
@@ -246,16 +307,19 @@ class Filesystem : public Component {
   Vfs *vfs_{nullptr};
 #endif
   FsMutex mutex_;
-  uint32_t files_in_use_{0};  // One bit per slot
+  uint32_t files_in_use_{0};      // One bit per slot
+  uint32_t files_to_close_{0};    // Slots whose handle was dropped during another call
+  uint16_t mount_count_{0};       // Bumped on each mount, so handles from an earlier mount are refused
+  uint16_t media_generation_{0};  // The device generation that was mounted
   uint8_t dirs_in_use_{0};
+  uint8_t dirs_to_close_{0};
   uint8_t max_files_{2};
   uint8_t max_dirs_{1};
-  uint8_t media_generation_{0};  // The device generation that was mounted
-  uint8_t mount_count_{0};       // Bumped on each mount, so handles from an earlier mount are refused
   FsError last_error_{FsError::FS_ERROR_NONE};
   FsError mount_error_{FsError::FS_ERROR_NONE};  // Why mounting the current media failed, so it is not retried
   bool mounted_{false};
   bool format_if_mount_failed_{false};
+  bool busy_{true};  // In a call, before setup() is done, or shut down; other calls then get FS_ERROR_BUSY
 };
 
 }  // namespace esphome::filesystem

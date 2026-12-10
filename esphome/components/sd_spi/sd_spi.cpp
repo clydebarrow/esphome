@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cinttypes>
 #include <cstring>
+#include <utility>
 
 #include "esphome/core/application.h"
 #include "esphome/core/helpers.h"
@@ -10,11 +11,21 @@
 
 #ifdef USE_ESP32
 #include <esp_memory_utils.h>
+#include <soc/soc_caps.h>
 #endif
 
 namespace esphome::sd_spi {
 
 ESPHOME_LOG_TAG(TAG, "sd_spi");
+
+#ifdef USE_ESP32
+#if defined(SOC_CACHE_INTERNAL_MEM_VIA_L1CACHE) && SOC_CACHE_INTERNAL_MEM_VIA_L1CACHE
+// Internal RAM is cached (ESP32-P4), so a DMA buffer must start on a cache line
+static constexpr size_t DMA_ALIGNMENT = CONFIG_CACHE_L1_CACHE_LINE_SIZE;
+#else
+static constexpr size_t DMA_ALIGNMENT = 4;
+#endif
+#endif
 
 using storage::StorageError;
 
@@ -22,20 +33,26 @@ static constexpr uint32_t SECTOR_SIZE = 512;
 static constexpr uint32_t SLOW_RATE = 400000;  // The card must be started at no more than 400 kHz
 static constexpr uint32_t CHECK_INTERVAL_MS = 1000;
 static constexpr uint32_t INIT_TIMEOUT_MS = 2000;
-static constexpr uint32_t READ_TIMEOUT_MS = 200;
-static constexpr uint32_t BUSY_TIMEOUT_MS = 500;
+// The SD specification allows 100 ms for read data and 500 ms of busy after a write; cards do take longer at times
+static constexpr uint32_t READ_TIMEOUT_MS = 300;
+static constexpr uint32_t BUSY_TIMEOUT_MS = 1000;
+// A transfer that fails is tried this often before the error goes to the file system
+static constexpr uint8_t MAX_ATTEMPTS = 3;
 static constexpr uint32_t BUSY_SPIN_US = 1000;  // How long a wait polls the card before it starts to sleep
 static constexpr uint8_t CMD0_RETRIES = 5;
 static constexpr uint8_t RESPONSE_POLLS = 10;
 static constexpr uint32_t NO_SECTOR = UINT32_MAX;
 // Sectors written again soon after, such as the FAT, are then programmed once
 static constexpr uint32_t FLUSH_DELAY_MS = 50;
+// Cached data is written once it is this old, even while the same sectors keep being written
+static constexpr uint32_t MAX_DIRTY_MS = 1000;
 static constexpr uint32_t MAX_LOOP_RUN = 16;  // Sectors written in one loop() pass
 
 static constexpr uint8_t CMD_GO_IDLE = 0;
 static constexpr uint8_t CMD_SEND_IF_COND = 8;
 static constexpr uint8_t CMD_SEND_CSD = 9;
 static constexpr uint8_t CMD_STOP_TRANSMISSION = 12;
+static constexpr uint8_t CMD_SEND_STATUS = 13;
 static constexpr uint8_t CMD_SET_BLOCKLEN = 16;
 static constexpr uint8_t CMD_READ_SINGLE = 17;
 static constexpr uint8_t CMD_READ_MULTIPLE = 18;
@@ -48,6 +65,8 @@ static constexpr uint8_t CMD_READ_OCR = 58;
 static constexpr uint8_t R1_READY = 0x00;
 static constexpr uint8_t R1_IDLE = 0x01;
 static constexpr uint8_t R1_ILLEGAL_COMMAND = 0x04;
+static constexpr uint8_t R1_ADDRESS_ERROR = 0x20;
+static constexpr uint8_t R1_PARAMETER_ERROR = 0x40;
 static constexpr uint8_t R1_NO_RESPONSE = 0xFF;
 
 static constexpr uint8_t TOKEN_START_BLOCK = 0xFE;
@@ -80,7 +99,7 @@ void SdSpi::setup() {
   if (this->card_detect_pin_ != nullptr)
     this->card_detect_pin_->setup();
   this->fast_rate_ = this->data_rate_;
-  this->data_rate_ = SLOW_RATE;
+  this->data_rate_ = clamp_at_most(this->fast_rate_, SLOW_RATE);
   if (this->cache_capacity_ != 0) {
     RAMAllocator<uint8_t> data_allocator(RAMAllocator<uint8_t>::ALLOC_INTERNAL);
     RAMAllocator<uint32_t> sector_allocator(RAMAllocator<uint32_t>::ALLOC_INTERNAL);
@@ -88,6 +107,10 @@ void SdSpi::setup() {
     this->cache_sectors_ = sector_allocator.allocate(this->cache_capacity_);
     if (this->cache_data_ == nullptr || this->cache_sectors_ == nullptr) {
       ESP_LOGW(TAG, "No memory for the write cache");
+      data_allocator.deallocate(this->cache_data_, this->cache_capacity_ * SECTOR_SIZE);
+      sector_allocator.deallocate(this->cache_sectors_, this->cache_capacity_);
+      this->cache_data_ = nullptr;
+      this->cache_sectors_ = nullptr;
       this->cache_capacity_ = 0;
     }
     for (uint16_t i = 0; i != this->cache_capacity_; i++)
@@ -96,13 +119,13 @@ void SdSpi::setup() {
   this->spi_setup();
   this->disable_loop();
   this->check_card_();
-  this->set_interval(CHECK_INTERVAL_MS, [this]() { this->check_card_(); });
+  this->set_interval(CHECK_INTERVAL_ID, CHECK_INTERVAL_MS, [this]() { this->check_card_(); });
 }
 
 // Write out the cache and wait for the card to finish, so a restart does not cut it off part way through a write.
 // Writes after this, such as a filesystem shutting down later, go straight to the card.
 void SdSpi::on_shutdown() {
-  const std::lock_guard lock{this->mutex_};
+  const std::scoped_lock lock{this->mutex_};
   if (this->state_ == CardState::CARD_STATE_READY)
     this->device_sync();
   this->cache_capacity_ = 0;
@@ -132,6 +155,7 @@ void SdSpi::check_card_() {
       ESP_LOGI(TAG, "Card removed");
       this->drop_card_();
     }
+    this->init_warned_ = false;
     return;
   }
   if (this->state_ == CardState::CARD_STATE_NONE)
@@ -155,17 +179,22 @@ void SdSpi::start_init_() {
   if (r1 != R1_IDLE) {
     this->deselect_();
     ESP_LOGV(TAG, "No card found");
+    this->init_warned_ = false;
     return;
   }
   r1 = this->command_(CMD_SEND_IF_COND, IF_COND_CHECK);
-  if (r1 & R1_ILLEGAL_COMMAND) {
+  if (r1 == (R1_IDLE | R1_ILLEGAL_COMMAND)) {
     this->type_ = CardType::CARD_TYPE_SD1;
+  } else if (r1 != R1_IDLE) {
+    this->deselect_();
+    this->init_failed_(LOG_STR("no answer to the voltage check"));
+    return;
   } else {
     alignas(4) uint8_t r7[4];
     this->receive_(r7, sizeof(r7));
     if ((r7[2] & 0x0F) != 0x01 || r7[3] != 0xAA) {
       this->deselect_();
-      ESP_LOGW(TAG, "Card does not support 3.3 V");
+      this->init_failed_(LOG_STR("no 3.3 V support"));
       return;
     }
     this->type_ = CardType::CARD_TYPE_SD2;
@@ -174,27 +203,47 @@ void SdSpi::start_init_() {
   this->state_ = CardState::CARD_STATE_INITIALIZING;
   this->init_start_ = millis();
   this->enable_loop();
+  // The start-up timeout is shorter than a long loop interval
+  this->high_freq_.start();
 }
 
 // Runs while the card is starting, and while the write cache holds sectors.
 void SdSpi::loop() {
+  // The start-up and cache timeouts are shorter than a long loop interval
+  this->high_freq_.start();
   // Another task is using the card; try again on the next pass
   const std::unique_lock lock{this->mutex_, std::try_to_lock};
   if (!lock.owns_lock())
     return;
+  if (this->warning_pending_) {
+    this->warning_pending_ = false;
+    this->set_warning_(this->warning_);
+  }
   if (this->state_ == CardState::CARD_STATE_INITIALIZING) {
     this->init_step_();
     return;
   }
   if (this->cache_used_ == 0 || this->state_ != CardState::CARD_STATE_READY) {
-    this->disable_loop();
+    this->stop_loop_();
     return;
   }
-  if (App.get_loop_component_start_time() - this->last_write_ < FLUSH_DELAY_MS &&
-      this->cache_used_ < this->cache_capacity_ / 2)
+  // Signed, as a write from another task can be later than the time this loop pass started
+  const uint32_t now = App.get_loop_component_start_time();
+  if (static_cast<int32_t>(now - this->dirty_since_) >= static_cast<int32_t>(MAX_DIRTY_MS)) {
+    // Waits for a busy card, so a card that stays busy times out and is dropped
+    this->flush_run_(MAX_LOOP_RUN);
+    return;
+  }
+  if (static_cast<int32_t>(now - this->last_write_) < static_cast<int32_t>(FLUSH_DELAY_MS) &&
+      this->cache_used_ <= this->cache_capacity_ / 2)
     return;
   if (this->card_ready_())
     this->flush_run_(MAX_LOOP_RUN);
+}
+
+void SdSpi::stop_loop_() {
+  this->high_freq_.stop();
+  this->disable_loop();
 }
 
 // The card can take up to a second to leave the idle state.
@@ -204,14 +253,14 @@ void SdSpi::init_step_() {
       this->app_command_(ACMD_SEND_OP_COND, this->type_ == CardType::CARD_TYPE_SD1 ? 0 : OCR_HIGH_CAPACITY);
   this->deselect_();
   if (r1 == R1_READY) {
-    this->disable_loop();
+    this->stop_loop_();
     this->finish_init_();
     return;
   }
   if (r1 != R1_IDLE || App.get_loop_component_start_time() - this->init_start_ > INIT_TIMEOUT_MS) {
-    ESP_LOGW(TAG, "Card did not start (response 0x%02X)", r1);
-    this->disable_loop();
-    this->state_ = CardState::CARD_STATE_NONE;
+    ESP_LOGV(TAG, "Start response 0x%02X", r1);
+    this->stop_loop_();
+    this->init_failed_(LOG_STR("did not leave the idle state"));
   }
 }
 
@@ -232,16 +281,29 @@ void SdSpi::finish_init_() {
   const uint32_t block_count = ok ? this->read_block_count_() : 0;
   this->deselect_();
   if (block_count == 0) {
-    ESP_LOGW(TAG, "Card set up failed");
-    this->state_ = CardState::CARD_STATE_NONE;
+    this->init_failed_(LOG_STR("reading the size failed"));
     return;
   }
+  this->init_warned_ = false;
+  this->write_error_ = StorageError::STORAGE_ERROR_NONE;
+  this->set_warning_(false);
   this->set_fast_(true);
   this->geometry_.block_count = block_count;
   this->state_ = CardState::CARD_STATE_READY;
   this->media_changed_();
   ESP_LOGI(TAG, "%s card ready, %" PRIu32 " MiB", LOG_STR_ARG(card_type_to_string(this->type_)),
            static_cast<uint32_t>(this->get_capacity() >> 20));
+}
+
+// The card is tried again on each check; only its first failure is a warning.
+void SdSpi::init_failed_(const LogString *reason) {
+  this->state_ = CardState::CARD_STATE_NONE;
+  if (this->init_warned_) {
+    ESP_LOGV(TAG, "Card set up failed: %s", LOG_STR_ARG(reason));
+    return;
+  }
+  this->init_warned_ = true;
+  ESP_LOGW(TAG, "Card set up failed: %s", LOG_STR_ARG(reason));
 }
 
 // May run on another task, so it leaves loop() to turn itself off.
@@ -260,13 +322,14 @@ void SdSpi::drop_card_() {
   }
 }
 
+// Changing the rate makes a new SPI device, so this is skipped when the rate stays the same
 void SdSpi::set_fast_(bool fast) {
-  if (this->fast_ == fast)
+  const uint32_t rate = fast ? this->fast_rate_ : clamp_at_most(this->fast_rate_, SLOW_RATE);
+  if (rate == this->data_rate_)
     return;
   this->spi_teardown();
-  this->data_rate_ = fast ? this->fast_rate_ : SLOW_RATE;
+  this->data_rate_ = rate;
   this->spi_setup();
-  this->fast_ = fast;
 }
 
 void SdSpi::select_() { this->enable(); }
@@ -310,13 +373,16 @@ uint8_t SdSpi::app_command_(uint8_t cmd, uint32_t arg) {
   return this->command_(cmd, arg);
 }
 
-// A card can stay busy for hundreds of milliseconds. The waits below call this between polls: on the main loop it
-// feeds the watchdog. On another task it sleeps after a short spin, so that lower priority tasks still run; a task
+// A card can stay busy for hundreds of milliseconds. The waits below call this between polls, and after a short spin
+// it feeds the watchdog on the main loop. On another task it sleeps, so that lower priority tasks still run; a task
 // above the main loop's priority that writes steadily would otherwise keep the main loop from running.
 void SdSpi::idle_(uint32_t start_us) {
+  if (micros() - start_us < BUSY_SPIN_US)
+    return;
   if (is_main_loop_thread()) {
-    App.feed_wdt();
-  } else if (micros() - start_us >= BUSY_SPIN_US) {
+    // Not App.feed_wdt(), which runs the status LED; an LED on an expander on this bus would wait for the bus
+    arch_feed_wdt();
+  } else {
     delay(1);
   }
 }
@@ -351,7 +417,8 @@ bool SdSpi::read_data_(uint8_t *buf, uint32_t len) {
 
 // The card is busy programming the block afterwards; whatever comes next waits for that
 bool SdSpi::write_data_(uint8_t token, const uint8_t *buf) {
-  this->transfer_byte(token);
+  this->xfer_();  // The card needs at least one byte between its response and the data token
+  this->write_byte(token);
   this->send_(buf, SECTOR_SIZE);
   this->xfer_();  // CRC, not checked in SPI mode
   this->xfer_();
@@ -393,8 +460,8 @@ uint32_t SdSpi::read_block_count_() {
 void SdSpi::receive_(uint8_t *buf, uint32_t len) {
 #ifdef USE_ESP32
   // ESP-IDF allocates a heap copy of a PSRAM or unaligned buffer on every transfer; stage it on the stack instead
-  if (!esp_ptr_dma_capable(buf) || (reinterpret_cast<uintptr_t>(buf) & 3) != 0) {
-    alignas(4) uint8_t staged[SECTOR_SIZE];
+  if (!esp_ptr_dma_capable(buf) || (reinterpret_cast<uintptr_t>(buf) % DMA_ALIGNMENT) != 0) {
+    alignas(DMA_ALIGNMENT) uint8_t staged[SECTOR_SIZE];
     memset(staged, 0xFF, len);
     this->transfer_array(staged, len);
     memcpy(buf, staged, len);
@@ -407,8 +474,8 @@ void SdSpi::receive_(uint8_t *buf, uint32_t len) {
 
 void SdSpi::send_(const uint8_t *buf, uint32_t len) {
 #ifdef USE_ESP32
-  if (!esp_ptr_dma_capable(buf) || (reinterpret_cast<uintptr_t>(buf) & 3) != 0) {
-    alignas(4) uint8_t staged[SECTOR_SIZE];
+  if (!esp_ptr_dma_capable(buf) || (reinterpret_cast<uintptr_t>(buf) % DMA_ALIGNMENT) != 0) {
+    alignas(DMA_ALIGNMENT) uint8_t staged[SECTOR_SIZE];
     memcpy(staged, buf, len);
     this->write_array(staged, len);
     return;
@@ -419,8 +486,16 @@ void SdSpi::send_(const uint8_t *buf, uint32_t len) {
 
 void SdSpi::set_warning_(bool warning) {
   // The status flags share a field with the loop state, which only the main loop may change
-  if (!is_main_loop_thread())
+  if (!is_main_loop_thread()) {
+    // Only a change wakes the loop, not every transfer
+    if (warning == this->warning_)
+      return;
+    this->warning_ = warning;
+    this->warning_pending_ = true;
+    this->enable_loop_soon_any_context();
     return;
+  }
+  this->warning_ = warning;
   if (warning) {
     this->status_set_warning();
   } else {
@@ -430,12 +505,33 @@ void SdSpi::set_warning_(bool warning) {
 
 StorageError SdSpi::fail_(StorageError error) {
   this->set_warning_(true);
-  // A card that stops answering has most likely been removed; set it up again on the next check
+  // A card that stops answering, or answers as if just reset, has most likely been removed or lost power; set it up
+  // again on the next check
   if (error == StorageError::STORAGE_ERROR_TIMEOUT) {
     ESP_LOGW(TAG, "Card not responding");
     this->drop_card_();
   }
   return error;
+}
+
+StorageError SdSpi::read_sectors_(uint32_t address, uint32_t count, bool to_end, uint8_t *dst) {
+  this->select_();
+  const uint8_t r1 = this->command_(count == 1 ? CMD_READ_SINGLE : CMD_READ_MULTIPLE, address);
+  bool ok = r1 == R1_READY;
+  for (uint32_t i = 0; ok && i != count; i++)
+    ok = this->read_data_(dst + i * SECTOR_SIZE, SECTOR_SIZE);
+  if (r1 == R1_READY && count != 1) {
+    // A card reads ahead, so after a read that ends at the last sector it can report the address past the end as an
+    // error; the data has already arrived
+    const uint8_t ignored = to_end ? R1_ADDRESS_ERROR | R1_PARAMETER_ERROR : 0;
+    ok = (this->command_(CMD_STOP_TRANSMISSION, 0) & ~ignored) == R1_READY && ok;
+    ok = this->wait_ready_(BUSY_TIMEOUT_MS) && ok;
+  }
+  this->deselect_();
+  // No answer sets this bit too
+  if (r1 & R1_IDLE)
+    return StorageError::STORAGE_ERROR_TIMEOUT;
+  return ok ? StorageError::STORAGE_ERROR_NONE : StorageError::STORAGE_ERROR_IO;
 }
 
 StorageError SdSpi::device_read(uint32_t block, uint32_t offset, void *buf, uint32_t len) {
@@ -450,20 +546,15 @@ StorageError SdSpi::device_read(uint32_t block, uint32_t offset, void *buf, uint
       return StorageError::STORAGE_ERROR_NONE;
     }
   }
-  this->select_();
-  const uint8_t r1 = this->command_(count == 1 ? CMD_READ_SINGLE : CMD_READ_MULTIPLE, address);
-  bool ok = r1 == R1_READY;
-  for (uint32_t i = 0; ok && i != count; i++)
-    ok = this->read_data_(dst + i * SECTOR_SIZE, SECTOR_SIZE);
-  if (r1 == R1_READY && count != 1) {
-    ok = this->command_(CMD_STOP_TRANSMISSION, 0) == R1_READY && ok;
-    ok = this->wait_ready_(BUSY_TIMEOUT_MS) && ok;
+  StorageError err = StorageError::STORAGE_ERROR_NONE;
+  for (uint8_t attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+    err = this->read_sectors_(address, count, sector + count == this->geometry_.block_count, dst);
+    if (err == StorageError::STORAGE_ERROR_NONE)
+      break;
+    ESP_LOGW(TAG, "Reading %" PRIu32 " sectors at %" PRIu32 " failed (attempt %u)", count, sector, attempt);
   }
-  this->deselect_();
-  if (r1 == R1_NO_RESPONSE)
-    return this->fail_(StorageError::STORAGE_ERROR_TIMEOUT);
-  if (!ok)
-    return this->fail_(StorageError::STORAGE_ERROR_IO);
+  if (err != StorageError::STORAGE_ERROR_NONE)
+    return this->fail_(err);
   // Cached sectors are newer than the card's copies
   for (uint16_t i = 0; this->cache_used_ != 0 && i != this->cache_capacity_; i++) {
     const uint32_t cached = this->cache_sectors_[i];
@@ -476,6 +567,19 @@ StorageError SdSpi::device_read(uint32_t block, uint32_t offset, void *buf, uint
 
 // block_at(i) returns the data for sector + i. Returns while the card may still be programming the last block.
 template<typename F> StorageError SdSpi::write_sectors_(uint32_t sector, uint32_t count, F block_at) {
+  StorageError err = StorageError::STORAGE_ERROR_NONE;
+  for (uint8_t attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+    err = this->write_sectors_once_(sector, count, block_at);
+    if (err == StorageError::STORAGE_ERROR_NONE) {
+      this->set_warning_(false);
+      return err;
+    }
+    ESP_LOGW(TAG, "Writing %" PRIu32 " sectors at %" PRIu32 " failed (attempt %u)", count, sector, attempt);
+  }
+  return this->fail_(err);
+}
+
+template<typename F> StorageError SdSpi::write_sectors_once_(uint32_t sector, uint32_t count, F block_at) {
   const uint32_t address = this->type_ == CardType::CARD_TYPE_SDHC ? sector : sector * SECTOR_SIZE;
   this->select_();
   bool ok;
@@ -488,25 +592,27 @@ template<typename F> StorageError SdSpi::write_sectors_(uint32_t sector, uint32_
     ok = r1 == R1_READY;
     for (uint32_t i = 0; ok && i != count; i++)
       ok = (i == 0 || this->wait_ready_(BUSY_TIMEOUT_MS)) && this->write_data_(TOKEN_START_MULTI_WRITE, block_at(i));
-    if (r1 == R1_READY) {
-      ok = this->wait_ready_(BUSY_TIMEOUT_MS) && ok;
-      this->transfer_byte(TOKEN_STOP_MULTI_WRITE);
+    if (r1 == R1_READY && ok) {
+      ok = this->wait_ready_(BUSY_TIMEOUT_MS);
+      this->write_byte(TOKEN_STOP_MULTI_WRITE);
       this->xfer_();
+    } else if (r1 == R1_READY) {
+      // After a rejected block the card ignores the stop token and waits for CMD12
+      this->command_(CMD_STOP_TRANSMISSION, 0);
+      this->wait_ready_(BUSY_TIMEOUT_MS);
     }
   }
   this->deselect_();
-  if (r1 == R1_NO_RESPONSE)
-    return this->fail_(StorageError::STORAGE_ERROR_TIMEOUT);
-  if (!ok)
-    return this->fail_(StorageError::STORAGE_ERROR_IO);
-  this->set_warning_(false);
-  return StorageError::STORAGE_ERROR_NONE;
+  if (r1 & R1_IDLE)
+    return StorageError::STORAGE_ERROR_TIMEOUT;
+  return ok ? StorageError::STORAGE_ERROR_NONE : StorageError::STORAGE_ERROR_IO;
 }
 
 StorageError SdSpi::device_program(uint32_t block, uint32_t offset, const void *buf, uint32_t len) {
   const uint32_t sector = block + offset / SECTOR_SIZE;
   const uint32_t count = len / SECTOR_SIZE;
   const auto *src = static_cast<const uint8_t *>(buf);
+  const uint32_t now = millis();
   if (count > this->cache_capacity_ / 2) {
     // Too big to cache; the cached copies of these sectors are now out of date
     this->uncache_(sector, count);
@@ -520,13 +626,15 @@ StorageError SdSpi::device_program(uint32_t block, uint32_t offset, const void *
         if (err != StorageError::STORAGE_ERROR_NONE)
           return err;
       }
+      if (this->cache_used_ == 0)
+        this->dirty_since_ = now;
       slot = this->find_cached_(NO_SECTOR);
       this->cache_sectors_[slot] = sector + i;
       this->cache_used_++;
     }
     memcpy(this->cache_data_ + slot * SECTOR_SIZE, src + i * SECTOR_SIZE, SECTOR_SIZE);
   }
-  this->last_write_ = millis();
+  this->last_write_ = now;
   this->enable_loop_soon_any_context();
   return StorageError::STORAGE_ERROR_NONE;
 }
@@ -548,11 +656,19 @@ void SdSpi::uncache_(uint32_t sector, uint32_t count) {
   }
 }
 
-// Write the lowest cached sector and those that follow it, up to max_sectors, in one command.
+// Write a cached sector and those that follow it, up to max_sectors, in one command. Each run starts at the lowest
+// cached sector after the last run, so a sector that is written again and again does not hold back the others.
 StorageError SdSpi::flush_run_(uint32_t max_sectors) {
   uint32_t first = NO_SECTOR;
-  for (uint16_t i = 0; i != this->cache_capacity_; i++)
-    first = std::min(first, this->cache_sectors_[i]);
+  uint32_t lowest = NO_SECTOR;
+  for (uint16_t i = 0; i != this->cache_capacity_; i++) {
+    const uint32_t sector = this->cache_sectors_[i];
+    lowest = std::min(lowest, sector);
+    if (sector >= this->next_flush_)
+      first = std::min(first, sector);
+  }
+  if (first == NO_SECTOR)
+    first = lowest;
   if (first == NO_SECTOR)
     return StorageError::STORAGE_ERROR_NONE;
   uint32_t count = 1;
@@ -561,32 +677,34 @@ StorageError SdSpi::flush_run_(uint32_t max_sectors) {
   const StorageError err = this->write_sectors_(first, count, [this, first](uint32_t i) {
     return this->cache_data_ + this->find_cached_(first + i) * SECTOR_SIZE;
   });
-  // Data that the card refused is dropped rather than retried for ever
+  // Data that the card refused is dropped rather than retried for ever; the next sync() reports it
   if (err != StorageError::STORAGE_ERROR_NONE) {
     ESP_LOGE(TAG, "Writing %" PRIu32 " cached sectors at %" PRIu32 " failed", count, first);
+    this->write_error_ = err;
   }
   this->uncache_(first, count);
+  this->next_flush_ = first + count;
   return err;
 }
 
-StorageError SdSpi::flush_all_() {
-  StorageError result = StorageError::STORAGE_ERROR_NONE;
-  while (this->cache_used_ != 0 && this->state_ == CardState::CARD_STATE_READY) {
-    const StorageError err = this->flush_run_(this->cache_capacity_);
-    if (err != StorageError::STORAGE_ERROR_NONE)
-      result = err;
-  }
-  return result;
-}
-
 StorageError SdSpi::device_sync() {
-  const StorageError err = this->flush_all_();
-  if (err != StorageError::STORAGE_ERROR_NONE)
-    return err;
+  while (this->cache_used_ != 0 && this->state_ == CardState::CARD_STATE_READY)
+    this->flush_run_(this->cache_capacity_);
+  const StorageError pending = std::exchange(this->write_error_, StorageError::STORAGE_ERROR_NONE);
+  // The status command waits for the last write to finish programming, so it runs even after a failed write.
+  // The status reports a block the card failed to program, and a removed card does not answer; both read as ready
   this->select_();
-  const bool ready = this->wait_ready_(BUSY_TIMEOUT_MS);
+  const uint8_t r1 = this->command_(CMD_SEND_STATUS, 0);
+  const uint8_t r2 = this->xfer_();
   this->deselect_();
-  return ready ? StorageError::STORAGE_ERROR_NONE : this->fail_(StorageError::STORAGE_ERROR_TIMEOUT);
+  if (pending != StorageError::STORAGE_ERROR_NONE)
+    return pending;
+  if (r1 & R1_IDLE)
+    return this->fail_(StorageError::STORAGE_ERROR_TIMEOUT);
+  if (r1 != R1_READY || r2 != 0)
+    return this->fail_(StorageError::STORAGE_ERROR_IO);
+  this->set_warning_(false);
+  return StorageError::STORAGE_ERROR_NONE;
 }
 
 }  // namespace esphome::sd_spi
