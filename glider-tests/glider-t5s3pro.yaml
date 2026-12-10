@@ -21,15 +21,6 @@ substitutions:
   # "true" to hear and send FLARM on the ground too, for bench tests
   flarm_on_ground: "false"
 
-# epaper_parallel from ESPHome's dev branch, until glider-track next merges it
-external_components:
-  - source:
-      type: git
-      url: https://github.com/esphome/esphome
-      ref: dev
-    components: [epaper_parallel]
-    refresh: 1d
-
 packages:
   radio: !include radio.yaml
   traffic: !include glider-tracker-traffic.yaml
