@@ -8,8 +8,9 @@
 # (tug-relay-tracker.yaml). The tracker also sends its GNSS fix once a second over the link, from the relay's own
 # address (relay_fix.h). It is the backup to the SkyEcho for takeoff, landing and heights, and sets the clock when
 # nothing else has. The traffic is placed from its fix rather than the SkyEcho's while it has one. It also sends the
-# aircraft it hears on FLARM (relay_fix::Traffic), which join the SkyEcho's traffic. The display can ask it to turn its
-# Wi-Fi on (relay_wifi), as it does when a firmware check is asked for on the settings screen.
+# aircraft it hears on FLARM (relay_fix::Traffic), which join the SkyEcho's traffic, and every 10 s the site it posts
+# to (relay_fix::Site): the display warns when that is not its tug file's. The display can ask it to turn its Wi-Fi on
+# (relay_wifi), as it does when a firmware check is asked for on the settings screen.
 #
 # Wiring: the relay's 3V3 and GND to the display's 3V3 and GND, the display's TX to the relay's RX and the display's RX
 # to the relay's TX. Both are 3.3V logic.
@@ -52,6 +53,19 @@ esphome:
                              target.latitude, target.longitude, target.altitude_hae, target.speed, target.track,
                              traffic.rssi);
                     id(skyecho_hub).add_flarm_target(target);
+                    return;
+                  }
+                  // The relay's site, against the tug file's
+                  if (data.copy_to(&type, 1) == 1 && type == relay_fix::Site::TYPE) {
+                    uint8_t packet[relay_fix::Site::SIZE];
+                    relay_fix::Site site;
+                    if (data.size() != sizeof(packet) || data.copy_to(packet, sizeof(packet)) != sizeof(packet) ||
+                        !site.decode(packet, sizeof(packet)))
+                      return;
+                    if (id(logger_id).has_provisioning()) {
+                      const auto &url = id(logger_id).provisioning().upload_url;
+                      id(logger_id).set_relay_site(site.hash == relay_fix::site_hash(url.c_str()));
+                    }
                     return;
                   }
                   uint8_t buffer[relay_fix::Fix::SIZE];

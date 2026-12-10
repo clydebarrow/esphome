@@ -184,6 +184,10 @@ class TugLogger : public Component
   /// Chooses the tug for the rest of the day; blank, or the tug file's, goes back to the tug file's.
   void set_tug_registration(const std::string &registration);
   bool has_provisioning() const { return this->provisioned_; }
+  /// The relay said which site it posts to: \p same is whether that is the tug file's
+  void set_relay_site(bool same);
+  /// The relay posts to another site than the tug file's, as heard in the last minute
+  bool relay_on_other_site() const;
   bool card_ok() const { return this->card_ok_; }
   GpsSource gps_source() const { return this->source_; }
   bool clock_valid() { return this->time_ != nullptr && this->time_->now().is_valid(); }
@@ -353,6 +357,8 @@ class TugLogger : public Component
   time_t saved_at_{0};
   bool has_saved_flight_{false};
 
+  uint32_t relay_site_ms_{0};
+  bool relay_other_site_{false};
   const char *upload_url_{nullptr};
   const char *upload_key_{nullptr};
   uint32_t last_position_log_ms_{0};

@@ -473,6 +473,19 @@ interval:
           packet[3] = uint8_t(relay_fix::RELAY_ADDRESS >> 8);
           fix.encode(packet + 4);
           id(tug_link)->top()->send_to_interface(packet_interface::PacketBuffer(packet, sizeof(packet)), {});
+  # The site this relay posts to, so the display can show a relay set up for another site than its tug file
+  - interval: 10s
+    then:
+      - lambda: |-
+          static const uint32_t site = relay_fix::site_hash("${worker_url}");
+          uint8_t packet[4 + relay_fix::Site::SIZE];
+          const uint16_t tug = id(tug_address) != 0 ? id(tug_address) : 0xFFFF;
+          packet[0] = uint8_t(tug);
+          packet[1] = uint8_t(tug >> 8);
+          packet[2] = uint8_t(relay_fix::RELAY_ADDRESS);
+          packet[3] = uint8_t(relay_fix::RELAY_ADDRESS >> 8);
+          relay_fix::Site{site}.encode(packet + 4);
+          id(tug_link)->top()->send_to_interface(packet_interface::PacketBuffer(packet, sizeof(packet)), {});
   # A summary in the log every half minute
   - interval: 30s
     then:

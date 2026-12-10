@@ -245,6 +245,8 @@ void TugUi::set_status_() {
   }
   if (logger->failed_count() != 0)
     problems += Text("%zu REFUSED   ", logger->failed_count()).text;
+  if (logger->relay_on_other_site())
+    problems += "RELAY ON OTHER SITE   ";
   if (logger->flight_data_lost())
     problems += "GPS LOST   ";
   if (battery >= 0 && battery < BATTERY_LOW_PERCENT && !charging)
@@ -806,6 +808,8 @@ void TugUi::refresh_settings_() {
     lv_obj_add_flag(this->w_.resend_button, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(this->w_.discard_refused_button, LV_OBJ_FLAG_HIDDEN);
   }
+  if (this->logger_->relay_on_other_site())
+    info += "\nRelay set up for another site: set it up from this site's Admin";
   const std::string wifi = this->wifi_text_();
   info += "\n" + wifi;
   info += "\nFirmware built " + local_time_text(App.get_build_time());

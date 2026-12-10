@@ -30,6 +30,8 @@ static constexpr uint32_t STORE_RETRY_MS = 5000;
 static constexpr uint32_t FLIGHT_SAVE_MS = 30000;
 static constexpr uint32_t CARD_CHECK_MS = 5000;
 static constexpr uint32_t NETWORK_CHECK_MS = 5000;
+/// The relay sends its site every 10 s; without it for this long, the relay is taken as gone
+static constexpr uint32_t RELAY_SITE_TIMEOUT_MS = 60000;
 // How long a flight found at start waits for a ground speed before it is closed
 static constexpr uint32_t RESUME_WAIT_MS = 120000;
 static constexpr uint32_t NMEA_MAX_AGE_MS = 5000;
@@ -583,6 +585,22 @@ void TugLogger::on_update(const gps::GPSData &data) {
                             data.satellites);
 }
 #endif
+
+void TugLogger::set_relay_site(bool same) {
+  if (this->relay_other_site_ == same) {
+    if (same) {
+      ESP_LOGI(TAG, "The relay posts to the same site as the tug file");
+    } else {
+      ESP_LOGW(TAG, "The relay posts to another site than the tug file");
+    }
+  }
+  this->relay_other_site_ = !same;
+  this->relay_site_ms_ = millis();
+}
+
+bool TugLogger::relay_on_other_site() const {
+  return this->relay_other_site_ && millis() - this->relay_site_ms_ < RELAY_SITE_TIMEOUT_MS;
+}
 
 void TugLogger::set_backup_fix(bool speed_valid, float speed_mps, bool altitude_valid, float altitude_m) {
   this->nmea_ms_ = millis();

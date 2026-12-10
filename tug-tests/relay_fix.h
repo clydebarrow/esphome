@@ -7,6 +7,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 
 namespace relay_fix {
 
@@ -149,5 +150,39 @@ struct Traffic {
     return true;
   }
 };
+
+/// The site the relay posts to, from the relay's address to the tug's every 10 s, over the link only. The display
+/// compares it with its own tug file's, so a relay and a display set up for different sites are shown.
+struct Site {
+  static constexpr uint8_t TYPE = 'S';
+  static constexpr size_t SIZE = 5;
+
+  /// site_hash() of the relay's Worker
+  uint32_t hash{0};
+
+  void encode(uint8_t *out) const {
+    out[0] = TYPE;
+    put32(out + 1, this->hash);
+  }
+
+  bool decode(const uint8_t *in, size_t length) {
+    if (length != SIZE || in[0] != TYPE)
+      return false;
+    this->hash = get32(in + 1);
+    return true;
+  }
+};
+
+/// FNV-1a of a URL's scheme and host, in lower case, so "https://a.example/api/tows" and "https://A.example" match
+inline uint32_t site_hash(const char *url) {
+  const char *scheme = strstr(url, "://");
+  const char *host = scheme != nullptr ? scheme + 3 : url;
+  uint32_t hash = 2166136261u;
+  for (const char *p = url; *p != '\0' && !(p >= host && *p == '/'); p++) {
+    const char c = *p >= 'A' && *p <= 'Z' ? char(*p - 'A' + 'a') : *p;
+    hash = (hash ^ uint8_t(c)) * 16777619u;
+  }
+  return hash;
+}
 
 }  // namespace relay_fix
