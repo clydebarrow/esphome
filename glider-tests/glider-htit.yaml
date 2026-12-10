@@ -2,7 +2,9 @@
 # - Tracks for the club (glider_tracker): positions for the live map, its takeoff, and its flight summary after landing,
 #   to the clubhouse receiver (receiver-wsl.yaml in the glider-lora worktree) over LoRa.
 # - Hears FLARM on the same radio (flarm_receiver) while flying, and as an experiment sends its own position in the
-#   legacy FLARM protocol, as SoftRF does, in the slots when LoRa isn't holding the radio.
+#   legacy FLARM protocol, as SoftRF does, in the slots when LoRa isn't holding the radio. Sending can be turned off
+#   from the tracker page (FLARMTX), and stops by itself once a FLARM with this glider's address is heard. That
+#   FLARM is left out of the traffic, as is one that stays within a few meters of the tracker on the ground.
 # - Joins the glider's SkyEcho over Wi-Fi for ADS-B traffic and its pressure altitude: no name is configured, so the
 #   same firmware serves any glider. It joins the SkyEcho it remembers, or the strongest in range, and remembers the
 #   one whose traffic arrives on the ground (skyecho_wifi).

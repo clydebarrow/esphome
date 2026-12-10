@@ -172,9 +172,10 @@ void FlarmReceiver::dump_config() {
     ESP_LOGCONFIG(TAG, "  Sharing the radio with LoRa");
   }
   if (this->transmit_) {
-    ESP_LOGCONFIG(TAG, "  Transmitting as %06" PRIX32 " (%s), aircraft type %u%s", this->own_address_,
+    ESP_LOGCONFIG(TAG, "  Transmitting as %06" PRIX32 " (%s), aircraft type %u%s%s", this->own_address_,
                   this->own_address_type_ == ADDRESS_TYPE_ICAO ? LOG_STR_LITERAL("ICAO") : LOG_STR_LITERAL("FLARM"),
-                  this->own_aircraft_type_, this->no_track_ ? LOG_STR_LITERAL(", no tracking") : "");
+                  this->own_aircraft_type_, this->no_track_ ? LOG_STR_LITERAL(", no tracking") : "",
+                  this->transmit_enabled_ ? "" : LOG_STR_LITERAL(", turned off"));
   }
 #ifdef USE_SENSOR
   LOG_SENSOR("  ", "Pressure for the climb rate", this->pressure_sensor_);
@@ -365,7 +366,7 @@ void FlarmReceiver::hop_() {
       channel = this->plan_.hopping ? freq_hop_hash((second << 1) + slot) % this->plan_.channels : slot;
     // Each slot gets one packet, at a random time in it
     const uint32_t key = (second << 1) + slot;
-    if (this->transmit_ && key != this->slot_key_) {
+    if (this->is_sending() && key != this->slot_key_) {
       this->slot_key_ = key;
       // The last slot's send kept failing until this slot started
       if (this->transmit_failed_) {
@@ -428,6 +429,8 @@ void FlarmReceiver::send_position_() {
   this->status_clear_warning();
   this->transmit_count_++;
   this->last_transmit_ms_ = millis();
+  memcpy(this->last_sent_frame_, frame, LEGACY_FRAME_SIZE);
+  this->last_sent_valid_ = true;
   ESP_LOGV(TAG, "Sent on channel %d", this->channel_);
 }
 
@@ -563,8 +566,16 @@ void FlarmReceiver::on_frame(std::span<const uint8_t> frame, float rssi) {
   // A shared radio's LoRa packets are for the LoRa link
   if (this->shared_ && !this->fsk_active_)
     return;
+  if (this->last_sent_valid_ && frame.size() >= LEGACY_FRAME_SIZE &&
+      memcmp(frame.data(), this->last_sent_frame_, LEGACY_FRAME_SIZE) == 0) {
+    this->echo_count_++;
+    ESP_LOGW(TAG, "Read back the frame sent %" PRIu32 " ms ago: channel %d, RSSI %.1f dBm, %u bytes",
+             millis() - this->last_transmit_ms_, this->channel_, rssi, unsigned(frame.size()));
+    return;
+  }
   uint8_t packet[LEGACY_PACKET_SIZE];
   if (!legacy_unpack(frame.data(), frame.size(), packet)) {
+    this->bad_frame_count_++;
     ESP_LOGVV(TAG, "Bad frame on channel %d, RSSI %.1f dBm", this->channel_, rssi);
     return;
   }
@@ -582,11 +593,44 @@ void FlarmReceiver::on_frame(std::span<const uint8_t> frame, float rssi) {
     ESP_LOGD(TAG, "Packet from %06" PRIX32 " not decoded", target.address);
     return;
   }
-  if (this->transmit_ && target.address == this->own_address_)
+  const uint32_t now = millis();
+  if (this->transmit_ && target.address == this->own_address_) {
+    ESP_LOGW(TAG, "Own address heard %" PRIu32 " ms after sending: channel %d, RSSI %.1f dBm",
+             now - this->last_transmit_ms_, this->channel_, rssi);
+    this->own_flarm_heard_from_(target.address);
     return;
+  }
+  if (this->transmit_) {
+    // This aircraft's own FLARM, with an address of its own, stays beside this receiver
+    float distance = -1.0f, height = 0.0f;
+    if (this->gps_fix_ && this->has_altitude_) {
+      const float north = (target.latitude - this->latitude_) * DEG_TO_RAD * EARTH_RADIUS_M;
+      const float east =
+          (target.longitude - this->longitude_) * DEG_TO_RAD * EARTH_RADIUS_M * std::cos(target.latitude * DEG_TO_RAD);
+      distance = std::sqrt(north * north + east * east);
+      height = std::fabs(target.altitude - this->altitude_);
+    }
+    switch (this->own_flarm_.on_packet(target.address, distance, height, this->ground_speed_, target.speed, now)) {
+      case OwnFlarmFilter::Result::OWN:
+        return;
+      case OwnFlarmFilter::Result::LEARNED:
+        // Not certain enough to stop sending: only the same address does that
+        ESP_LOGI(TAG, "%06" PRIX32 " stayed beside this aircraft on the ground: it is taken as its own FLARM",
+                 target.address);
+        for (auto &entry : this->traffic_) {
+          if (entry.active && entry.target.address == target.address)
+            entry.active = false;
+        }
+        return;
+      case OwnFlarmFilter::Result::FORGOTTEN:
+        ESP_LOGI(TAG, "%06" PRIX32 " is far away, so it is not this aircraft's own FLARM", target.address);
+        break;
+      case OwnFlarmFilter::Result::TRAFFIC:
+        break;
+    }
+  }
   this->packet_count_++;
 
-  const uint32_t now = millis();
   Traffic *slot = nullptr;
   for (auto &entry : this->traffic_) {
     if (entry.active && entry.target.address == target.address) {
@@ -627,6 +671,16 @@ void FlarmReceiver::on_frame(std::span<const uint8_t> frame, float rssi) {
   ESP_LOGD(TAG, "%06" PRIX32 ": %.5f, %.5f, %.0f m, %.1f m/s, %.0f deg, climb %.1f m/s, channel %d, RSSI %.1f dBm",
            target.address, target.latitude, target.longitude, target.altitude, target.speed, target.course,
            target.climb_rate, this->channel_, rssi);
+}
+
+void FlarmReceiver::own_flarm_heard_from_(uint32_t address) {
+  if (this->own_flarm_heard_)
+    return;
+  this->own_flarm_heard_ = true;
+  this->transmit_pending_ = false;
+  if (this->transmit_enabled_) {
+    ESP_LOGI(TAG, "This aircraft has a FLARM (%06" PRIX32 "), so this receiver no longer sends", address);
+  }
 }
 
 void FlarmReceiver::send_traffic_() {

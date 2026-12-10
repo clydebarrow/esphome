@@ -71,6 +71,12 @@ void TrackerIdentity::setup() {
   } else if (this->flarm_only_) {
     snprintf(this->name_, sizeof(this->name_), "%06" PRIX32, this->identity_.flarm_address);
   }
+#ifdef USE_TRACKER_IDENTITY_FLARM
+  this->flarm_tx_pref_ = global_preferences->make_preference<FlarmTxStored>(fnv1_hash("tracker_flarm_tx"), true);
+  FlarmTxStored flarm_tx{};
+  if (this->flarm_tx_pref_.load(&flarm_tx) && flarm_tx.magic == FLARM_TX_MAGIC)
+    this->flarm_tx_ = flarm_tx.enabled != 0;
+#endif
   this->apply_();
 }
 
@@ -86,9 +92,12 @@ void TrackerIdentity::apply_() {
     this->tracker_->set_identified(this->set_);
 #endif
 #ifdef USE_TRACKER_IDENTITY_FLARM
-  if (this->flarm_ != nullptr && (this->set_ || this->flarm_only_)) {
-    this->flarm_->set_given_address(this->identity_.flarm_address);
-    this->flarm_->set_registration(this->identity_.registration);
+  if (this->flarm_ != nullptr) {
+    this->flarm_->set_transmit_enabled(this->flarm_tx_);
+    if (this->set_ || this->flarm_only_) {
+      this->flarm_->set_given_address(this->identity_.flarm_address);
+      this->flarm_->set_registration(this->identity_.registration);
+    }
   }
 #endif
 #ifdef USE_TRACKER_IDENTITY_BLE
@@ -150,12 +159,16 @@ void TrackerIdentity::handle_line_(const std::string &line) {
     char mac[MAC_ADDRESS_PRETTY_BUFFER_SIZE];
     get_mac_address_pretty_into_buffer(mac);
     uint32_t flarm = 0;
+    int flarm_tx = -1;
 #ifdef USE_TRACKER_IDENTITY_FLARM
-    if (this->flarm_ != nullptr)
+    if (this->flarm_ != nullptr) {
       flarm = this->flarm_->get_own_address();
+      if (flarm != 0)
+        flarm_tx = this->flarm_tx_;
+    }
 #endif
     this->answer_(id_line(App.get_name().c_str(), uint32_t(App.get_build_time()),
-                          this->set_ || this->flarm_only_ ? &this->identity_ : nullptr, mac, flarm));
+                          this->set_ || this->flarm_only_ ? &this->identity_ : nullptr, mac, flarm, flarm_tx));
     return;
   }
   if (line.starts_with("SET ")) {
@@ -164,7 +177,35 @@ void TrackerIdentity::handle_line_(const std::string &line) {
     this->handle_flarm_(line.substr(6));
   } else if (line == "CLEAR") {
     this->handle_clear_();
+  } else if (line.starts_with("FLARMTX ")) {
+    this->handle_flarm_tx_(line.substr(8));
   }
+}
+
+// Kept through updates, SET and CLEAR, and used at once
+void TrackerIdentity::handle_flarm_tx_(const std::string &args) {
+#ifdef USE_TRACKER_IDENTITY_FLARM
+  bool enabled;
+  if (this->flarm_ == nullptr || this->flarm_->get_own_address() == 0) {
+    this->answer_("FLARMTX ERR this tracker does not send FLARM\r\n");
+    return;
+  }
+  if (!parse_flarm_tx(args, enabled)) {
+    this->answer_("FLARMTX ERR usage: FLARMTX ON|OFF\r\n");
+    return;
+  }
+  const FlarmTxStored stored{FLARM_TX_MAGIC, enabled};
+  if (!this->flarm_tx_pref_.save(&stored) || !global_preferences->sync()) {
+    this->answer_("FLARMTX ERR the setting could not be saved\r\n");
+    return;
+  }
+  this->flarm_tx_ = enabled;
+  this->flarm_->set_transmit_enabled(enabled);
+  ESP_LOGI(TAG, "Sending FLARM turned %s", enabled ? LOG_STR_LITERAL("on") : LOG_STR_LITERAL("off"));
+  this->answer_("FLARMTX OK\r\n");
+#else
+  this->answer_("FLARMTX ERR this tracker does not send FLARM\r\n");
+#endif
 }
 
 void TrackerIdentity::handle_set_(const std::string &args) {

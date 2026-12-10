@@ -132,18 +132,32 @@ inline const char *parse_flarm(const std::string &args, Identity &identity) {
   return nullptr;
 }
 
+/// Parses the argument of "FLARMTX ON" or "FLARMTX OFF"; false if it is neither
+inline bool parse_flarm_tx(const std::string &args, bool &enabled) {
+  if (args == "ON" || args == "OFF") {
+    enabled = args == "ON";
+    return true;
+  }
+  return false;
+}
+
 /// The answer to "ID", with the address sent on FLARM (0 without FLARM). "set" is true for a club identity, and
-/// "flarm_only" for a FLARM-only one. The registration is only letters, digits and hyphens, so it needs no escaping.
+/// "flarm_only" for a FLARM-only one. "flarm_tx", for a tracker that can send FLARM, is whether sending is turned on;
+/// \p flarm_tx is negative for one that can't. The registration is only letters, digits and hyphens, so it needs no
+/// escaping.
 inline std::string id_line(const char *project, uint32_t build, const Identity *identity, const char *mac,
-                           uint32_t flarm) {
-  char line[240];
+                           uint32_t flarm, int flarm_tx = -1) {
+  char line[260];
   const bool club = identity != nullptr && identity->is_club();
   snprintf(line, sizeof(line),
            "ID {\"project\":\"%s\",\"build\":%lu,\"set\":%s,\"flarm_only\":%s,\"address\":%u,\"registration\":\"%s\","
-           "\"mac\":\"%s\",\"flarm\":%lu}\r\n",
+           "\"mac\":\"%s\",\"flarm\":%lu%s}\r\n",
            project, (unsigned long) build, club ? "true" : "false", identity != nullptr && !club ? "true" : "false",
            club ? unsigned(identity->address) : 0u, identity != nullptr ? identity->registration : "", mac,
-           (unsigned long) flarm);
+           (unsigned long) flarm,
+           flarm_tx < 0 ? ""
+           : flarm_tx   ? ",\"flarm_tx\":true"
+                        : ",\"flarm_tx\":false");
   return line;
 }
 

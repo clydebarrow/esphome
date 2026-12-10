@@ -63,6 +63,19 @@ TEST(IdentityCommand, IdLine) {
   EXPECT_EQ(id_line("glider-htit", 7, nullptr, "AA", 0),
             "ID {\"project\":\"glider-htit\",\"build\":7,\"set\":false,\"flarm_only\":false,\"address\":0,"
             "\"registration\":\"\",\"mac\":\"AA\",\"flarm\":0}\r\n");
+  EXPECT_EQ(id_line("glider-htit", 7, nullptr, "AA", 0xAABBCC, 0),
+            "ID {\"project\":\"glider-htit\",\"build\":7,\"set\":false,\"flarm_only\":false,\"address\":0,"
+            "\"registration\":\"\",\"mac\":\"AA\",\"flarm\":11189196,\"flarm_tx\":false}\r\n");
+}
+
+TEST(IdentityCommand, FlarmTx) {
+  bool enabled = false;
+  ASSERT_TRUE(parse_flarm_tx("ON", enabled));
+  EXPECT_TRUE(enabled);
+  ASSERT_TRUE(parse_flarm_tx("OFF", enabled));
+  EXPECT_FALSE(enabled);
+  EXPECT_FALSE(parse_flarm_tx("on", enabled));
+  EXPECT_FALSE(parse_flarm_tx("", enabled));
 }
 
 }  // namespace esphome::tracker_identity::testing

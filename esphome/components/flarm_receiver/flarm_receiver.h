@@ -18,6 +18,7 @@
 #include "esphome/core/line_reader.h"
 
 #include "legacy_protocol.h"
+#include "own_flarm.h"
 
 namespace esphome::flarm_receiver {
 
@@ -95,6 +96,15 @@ class FlarmReceiver : public Component,
     this->address_fixed_ = address != 0;
     this->transmit_ = true;
   }
+  /// Whether to send while set_transmit() was called: false for an aircraft whose own FLARM sends
+  void set_transmit_enabled(bool enabled) { this->transmit_enabled_ = enabled; }
+  bool is_transmit_enabled() const { return this->transmit_enabled_; }
+  /// True once a FLARM with this aircraft's address was heard. The receiver then does not send until it starts
+  /// again.
+  bool has_own_flarm() const { return this->own_flarm_heard_; }
+  /// True while positions are sent
+  bool is_sending() const { return this->transmit_ && this->transmit_enabled_ && !this->own_flarm_heard_; }
+
   /// The registration of the aircraft, such as "GKP" or "VH-GKP", whose ICAO address is sent unless one was
   /// configured. An empty or unknown registration sends the FLARM ID made from the MAC address.
   void set_registration(const char *registration);
@@ -115,6 +125,10 @@ class FlarmReceiver : public Component,
   /// Frames with a good CRC, decoded or not; without the time none can be decoded
   uint32_t get_frame_count() const { return this->frame_count_; }
   uint32_t get_transmit_count() const { return this->transmit_count_; }
+  /// Frames heard while listening for FLARM that failed the CRC
+  uint32_t get_bad_frame_count() const { return this->bad_frame_count_; }
+  /// Frames received that are the same as the last frame this receiver sent
+  uint32_t get_echo_count() const { return this->echo_count_; }
   /// True while the GPS has a recent fix
   bool has_gps_fix() const { return this->gps_fix_; }
   /// True while the time is known, so that packets can be decoded
@@ -152,6 +166,8 @@ class FlarmReceiver : public Component,
   bool utc_ms_(int64_t &utc_ms) const;
   void hop_();
   void send_position_();
+  /// Stops sending, as a FLARM with this aircraft's address was heard
+  void own_flarm_heard_from_(uint32_t address);
   void on_pressure_(float hpa);
   void read_gps_();
   void parse_sentence_(char *line, size_t len);
@@ -205,6 +221,9 @@ class FlarmReceiver : public Component,
   bool no_track_{false};
   bool address_fixed_{false};
   bool transmit_{false};
+  bool transmit_enabled_{true};
+  bool own_flarm_heard_{false};
+  OwnFlarmFilter own_flarm_;
   bool transmit_pending_{false};
   bool transmit_failed_{false};  // a send in this slot failed and is being tried again
   uint32_t slot_key_{0};
@@ -216,6 +235,10 @@ class FlarmReceiver : public Component,
   uint32_t last_traffic_ms_{0};
   uint32_t packet_count_{0};
   uint32_t frame_count_{0};
+  uint32_t bad_frame_count_{0};
+  uint32_t echo_count_{0};
+  uint8_t last_sent_frame_[LEGACY_FRAME_SIZE]{};
+  bool last_sent_valid_{false};
   int channel_{-1};
 };
 

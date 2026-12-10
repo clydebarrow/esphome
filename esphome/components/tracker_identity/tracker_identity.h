@@ -73,6 +73,12 @@ class TrackerIdentity : public Component {
     char registration[REGISTRATION_SIZE + 1];
   };
   static constexpr uint32_t FLARM_MAGIC = 0x31464947;  // "GIF1"
+  /// Whether to send FLARM, apart from the identity so that SET and CLEAR keep it; sending is on until it is stored
+  struct FlarmTxStored {
+    uint32_t magic;
+    uint8_t enabled;
+  };
+  static constexpr uint32_t FLARM_TX_MAGIC = 0x31585447;  // "GTX1"
 
  protected:
   void apply_();
@@ -80,6 +86,7 @@ class TrackerIdentity : public Component {
   void handle_set_(const std::string &args);
   void handle_flarm_(const std::string &args);
   void handle_clear_();
+  void handle_flarm_tx_(const std::string &args);
   void answer_(const std::string &text);
   int read_(uint8_t *buffer, size_t size);
 
@@ -99,6 +106,10 @@ class TrackerIdentity : public Component {
 #ifndef USE_ZEPHYR
   ESPPreferenceObject pref_;
   ESPPreferenceObject flarm_pref_;
+#endif
+#ifdef USE_TRACKER_IDENTITY_FLARM
+  ESPPreferenceObject flarm_tx_pref_;
+  bool flarm_tx_{true};
 #endif
   Identity identity_{};
   bool set_{false};

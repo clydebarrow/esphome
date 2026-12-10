@@ -12,3 +12,14 @@ api:
 
 ota:
   - platform: esphome
+
+# FLARM receive counts, for checking the radio
+interval:
+  - interval: 10s
+    then:
+      - lambda: |-
+          ESP_LOGI("status", "fix %s, time %s, frames bad %u, good %u, decoded %u, sent %u, echoes %u",
+                   YESNO(id(flarm).has_gps_fix()), YESNO(id(flarm).has_time()),
+                   (unsigned) id(flarm).get_bad_frame_count(), (unsigned) id(flarm).get_frame_count(),
+                   (unsigned) id(flarm).get_packet_count(), (unsigned) id(flarm).get_transmit_count(),
+                   (unsigned) id(flarm).get_echo_count());
