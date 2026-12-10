@@ -21,13 +21,13 @@ substitutions:
   # "true" to hear and send FLARM on the ground too, for bench tests
   flarm_on_ground: "false"
 
-# esphome#23531, which is stacked on esphome#23530
+# epaper_parallel from ESPHome's dev branch, until glider-track next merges it
 external_components:
   - source:
       type: git
       url: https://github.com/esphome/esphome
-      ref: clydebarrow/epaper-parallel-02
-    components: [epaper_parallel, tps65185]
+      ref: dev
+    components: [epaper_parallel]
     refresh: 1d
 
 packages:
