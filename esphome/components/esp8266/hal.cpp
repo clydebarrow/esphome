@@ -5,6 +5,7 @@
 
 #include <Arduino.h>
 #include <core_esp8266_features.h>
+#include <coredecls.h>
 
 extern "C" {
 #include <user_interface.h>
@@ -71,23 +72,20 @@ uint32_t IRAM_ATTR HOT millis() {
   return result;
 }
 
-// Poll-based delay that avoids ::delay() — Arduino's __delay has an intra-object
-// call to the original millis() that --wrap can't intercept, so calling ::delay()
-// would keep the slow Arduino millis body alive in IRAM. optimistic_yield still
-// enters esp_schedule()/esp_suspend_within_cont() via yield(), so SDK tasks and
-// WiFi run correctly. Theoretically less power-efficient than Arduino's
-// os_timer-based delay() for long waits, but nearly all ESPHome delays are short
-// (sensor/I²C/SPI settling in the 1–100 ms range) where the difference is
-// negligible.
+// Arduino's os_timer-based esp_delay() suspends the cont task, so the SDK and WiFi run freely while
+// we wait. It returns on the first esp_schedule() from anywhere (wake_loop(), lwIP callbacks), so
+// suspend again for the rest of the time, measured with micros() so the wait never ends early.
 void HOT delay(uint32_t ms) {
   if (ms == 0) {
     optimistic_yield(1000);
     return;
   }
-  uint32_t start = millis();
-  while (millis() - start < ms) {
-    optimistic_yield(1000);
-  }
+  const uint32_t start = micros();
+  const uint32_t total_us = ms * 1000;
+  uint32_t elapsed;
+  // >> 10 avoids a software divide; it undercounts by 2.4%, so a long wait takes one more short suspend
+  while ((elapsed = micros() - start) < total_us)
+    esp_delay(((total_us - elapsed) >> 10) + 1);
 }
 
 void arch_restart() {

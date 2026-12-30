@@ -5,227 +5,96 @@
 
 namespace esphome::vbus {
 
-class DeltaSolBSPlusSensor : public VBusListener, public Component {
+class DeltaSolBSPlusSensor : public VBusListener {
  public:
-  void dump_config() override;
-  void set_temperature1_sensor(sensor::Sensor *sensor) { this->temperature1_sensor_ = sensor; }
-  void set_temperature2_sensor(sensor::Sensor *sensor) { this->temperature2_sensor_ = sensor; }
-  void set_temperature3_sensor(sensor::Sensor *sensor) { this->temperature3_sensor_ = sensor; }
-  void set_temperature4_sensor(sensor::Sensor *sensor) { this->temperature4_sensor_ = sensor; }
-  void set_pump_speed1_sensor(sensor::Sensor *sensor) { this->pump_speed1_sensor_ = sensor; }
-  void set_pump_speed2_sensor(sensor::Sensor *sensor) { this->pump_speed2_sensor_ = sensor; }
-  void set_operating_hours1_sensor(sensor::Sensor *sensor) { this->operating_hours1_sensor_ = sensor; }
-  void set_operating_hours2_sensor(sensor::Sensor *sensor) { this->operating_hours2_sensor_ = sensor; }
-  void set_heat_quantity_sensor(sensor::Sensor *sensor) { this->heat_quantity_sensor_ = sensor; }
-  void set_time_sensor(sensor::Sensor *sensor) { this->time_sensor_ = sensor; }
-  void set_version_sensor(sensor::Sensor *sensor) { this->version_sensor_ = sensor; }
+  void dump_child_config() override;
+  SUB_SENSORS((temperature1, "Temperature 1"), (temperature2, "Temperature 2"), (temperature3, "Temperature 3"),
+              (temperature4, "Temperature 4"), (pump_speed1, "Pump Speed 1"), (pump_speed2, "Pump Speed 2"),
+              (operating_hours1, "Operating Hours 1"), (operating_hours2, "Operating Hours 2"),
+              (heat_quantity, "Heat Quantity"), (time, "System Time"), (version, "FW Version"))
 
  protected:
-  sensor::Sensor *temperature1_sensor_{nullptr};
-  sensor::Sensor *temperature2_sensor_{nullptr};
-  sensor::Sensor *temperature3_sensor_{nullptr};
-  sensor::Sensor *temperature4_sensor_{nullptr};
-  sensor::Sensor *pump_speed1_sensor_{nullptr};
-  sensor::Sensor *pump_speed2_sensor_{nullptr};
-  sensor::Sensor *operating_hours1_sensor_{nullptr};
-  sensor::Sensor *operating_hours2_sensor_{nullptr};
-  sensor::Sensor *heat_quantity_sensor_{nullptr};
-  sensor::Sensor *time_sensor_{nullptr};
-  sensor::Sensor *version_sensor_{nullptr};
-
   void handle_message(std::vector<uint8_t> &message) override;
 };
 
-class DeltaSolBS2009Sensor : public VBusListener, public Component {
+class DeltaSolBS2009Sensor : public VBusListener {
  public:
-  void dump_config() override;
-  void set_temperature1_sensor(sensor::Sensor *sensor) { this->temperature1_sensor_ = sensor; }
-  void set_temperature2_sensor(sensor::Sensor *sensor) { this->temperature2_sensor_ = sensor; }
-  void set_temperature3_sensor(sensor::Sensor *sensor) { this->temperature3_sensor_ = sensor; }
-  void set_temperature4_sensor(sensor::Sensor *sensor) { this->temperature4_sensor_ = sensor; }
-  void set_pump_speed1_sensor(sensor::Sensor *sensor) { this->pump_speed1_sensor_ = sensor; }
-  void set_pump_speed2_sensor(sensor::Sensor *sensor) { this->pump_speed2_sensor_ = sensor; }
-  void set_operating_hours1_sensor(sensor::Sensor *sensor) { this->operating_hours1_sensor_ = sensor; }
-  void set_operating_hours2_sensor(sensor::Sensor *sensor) { this->operating_hours2_sensor_ = sensor; }
-  void set_heat_quantity_sensor(sensor::Sensor *sensor) { this->heat_quantity_sensor_ = sensor; }
-  void set_time_sensor(sensor::Sensor *sensor) { this->time_sensor_ = sensor; }
-  void set_version_sensor(sensor::Sensor *sensor) { this->version_sensor_ = sensor; }
+  void dump_child_config() override;
+  SUB_SENSORS((temperature1, "Temperature 1"), (temperature2, "Temperature 2"), (temperature3, "Temperature 3"),
+              (temperature4, "Temperature 4"), (pump_speed1, "Pump Speed 1"), (pump_speed2, "Pump Speed 2"),
+              (operating_hours1, "Operating Hours 1"), (operating_hours2, "Operating Hours 2"),
+              (heat_quantity, "Heat Quantity"), (time, "System Time"), (version, "FW Version"))
 
  protected:
-  sensor::Sensor *temperature1_sensor_{nullptr};
-  sensor::Sensor *temperature2_sensor_{nullptr};
-  sensor::Sensor *temperature3_sensor_{nullptr};
-  sensor::Sensor *temperature4_sensor_{nullptr};
-  sensor::Sensor *pump_speed1_sensor_{nullptr};
-  sensor::Sensor *pump_speed2_sensor_{nullptr};
-  sensor::Sensor *operating_hours1_sensor_{nullptr};
-  sensor::Sensor *operating_hours2_sensor_{nullptr};
-  sensor::Sensor *heat_quantity_sensor_{nullptr};
-  sensor::Sensor *time_sensor_{nullptr};
-  sensor::Sensor *version_sensor_{nullptr};
-
   void handle_message(std::vector<uint8_t> &message) override;
 };
 
-class DeltaSolCSensor : public VBusListener, public Component {
+class DeltaSolCSensor : public VBusListener {
  public:
-  void dump_config() override;
-  void set_temperature1_sensor(sensor::Sensor *sensor) { this->temperature1_sensor_ = sensor; }
-  void set_temperature2_sensor(sensor::Sensor *sensor) { this->temperature2_sensor_ = sensor; }
-  void set_temperature3_sensor(sensor::Sensor *sensor) { this->temperature3_sensor_ = sensor; }
-  void set_temperature4_sensor(sensor::Sensor *sensor) { this->temperature4_sensor_ = sensor; }
-  void set_pump_speed1_sensor(sensor::Sensor *sensor) { this->pump_speed1_sensor_ = sensor; }
-  void set_pump_speed2_sensor(sensor::Sensor *sensor) { this->pump_speed2_sensor_ = sensor; }
-  void set_operating_hours1_sensor(sensor::Sensor *sensor) { this->operating_hours1_sensor_ = sensor; }
-  void set_operating_hours2_sensor(sensor::Sensor *sensor) { this->operating_hours2_sensor_ = sensor; }
-  void set_heat_quantity_sensor(sensor::Sensor *sensor) { this->heat_quantity_sensor_ = sensor; }
-  void set_time_sensor(sensor::Sensor *sensor) { this->time_sensor_ = sensor; }
+  void dump_child_config() override;
+  SUB_SENSORS((temperature1, "Temperature 1"), (temperature2, "Temperature 2"), (temperature3, "Temperature 3"),
+              (temperature4, "Temperature 4"), (pump_speed1, "Pump Speed 1"), (pump_speed2, "Pump Speed 2"),
+              (operating_hours1, "Operating Hours 1"), (operating_hours2, "Operating Hours 2"),
+              (heat_quantity, "Heat Quantity"), (time, "System Time"))
 
  protected:
-  sensor::Sensor *temperature1_sensor_{nullptr};
-  sensor::Sensor *temperature2_sensor_{nullptr};
-  sensor::Sensor *temperature3_sensor_{nullptr};
-  sensor::Sensor *temperature4_sensor_{nullptr};
-  sensor::Sensor *pump_speed1_sensor_{nullptr};
-  sensor::Sensor *pump_speed2_sensor_{nullptr};
-  sensor::Sensor *operating_hours1_sensor_{nullptr};
-  sensor::Sensor *operating_hours2_sensor_{nullptr};
-  sensor::Sensor *heat_quantity_sensor_{nullptr};
-  sensor::Sensor *time_sensor_{nullptr};
-
   void handle_message(std::vector<uint8_t> &message) override;
 };
 
-class DeltaSolCS2Sensor : public VBusListener, public Component {
+class DeltaSolCS2Sensor : public VBusListener {
  public:
-  void dump_config() override;
-  void set_temperature1_sensor(sensor::Sensor *sensor) { this->temperature1_sensor_ = sensor; }
-  void set_temperature2_sensor(sensor::Sensor *sensor) { this->temperature2_sensor_ = sensor; }
-  void set_temperature3_sensor(sensor::Sensor *sensor) { this->temperature3_sensor_ = sensor; }
-  void set_temperature4_sensor(sensor::Sensor *sensor) { this->temperature4_sensor_ = sensor; }
-  void set_pump_speed_sensor(sensor::Sensor *sensor) { this->pump_speed_sensor_ = sensor; }
-  void set_operating_hours_sensor(sensor::Sensor *sensor) { this->operating_hours_sensor_ = sensor; }
-  void set_heat_quantity_sensor(sensor::Sensor *sensor) { this->heat_quantity_sensor_ = sensor; }
-  void set_version_sensor(sensor::Sensor *sensor) { this->version_sensor_ = sensor; }
+  void dump_child_config() override;
+  SUB_SENSORS((temperature1, "Temperature 1"), (temperature2, "Temperature 2"), (temperature3, "Temperature 3"),
+              (temperature4, "Temperature 4"), (pump_speed, "Pump Speed"), (operating_hours, "Operating Hours"),
+              (heat_quantity, "Heat Quantity"), (version, "FW Version"))
 
  protected:
-  sensor::Sensor *temperature1_sensor_{nullptr};
-  sensor::Sensor *temperature2_sensor_{nullptr};
-  sensor::Sensor *temperature3_sensor_{nullptr};
-  sensor::Sensor *temperature4_sensor_{nullptr};
-  sensor::Sensor *pump_speed_sensor_{nullptr};
-  sensor::Sensor *operating_hours_sensor_{nullptr};
-  sensor::Sensor *heat_quantity_sensor_{nullptr};
-  sensor::Sensor *version_sensor_{nullptr};
-
   void handle_message(std::vector<uint8_t> &message) override;
 };
 
-class DeltaSolCS4Sensor : public VBusListener, public Component {
+class DeltaSolCS4Sensor : public VBusListener {
  public:
-  void dump_config() override;
-  void set_temperature1_sensor(sensor::Sensor *sensor) { this->temperature1_sensor_ = sensor; }
-  void set_temperature2_sensor(sensor::Sensor *sensor) { this->temperature2_sensor_ = sensor; }
-  void set_temperature3_sensor(sensor::Sensor *sensor) { this->temperature3_sensor_ = sensor; }
-  void set_temperature4_sensor(sensor::Sensor *sensor) { this->temperature4_sensor_ = sensor; }
-  void set_temperature5_sensor(sensor::Sensor *sensor) { this->temperature5_sensor_ = sensor; }
-  void set_pump_speed1_sensor(sensor::Sensor *sensor) { this->pump_speed1_sensor_ = sensor; }
-  void set_pump_speed2_sensor(sensor::Sensor *sensor) { this->pump_speed2_sensor_ = sensor; }
-  void set_operating_hours1_sensor(sensor::Sensor *sensor) { this->operating_hours1_sensor_ = sensor; }
-  void set_operating_hours2_sensor(sensor::Sensor *sensor) { this->operating_hours2_sensor_ = sensor; }
-  void set_heat_quantity_sensor(sensor::Sensor *sensor) { this->heat_quantity_sensor_ = sensor; }
-  void set_time_sensor(sensor::Sensor *sensor) { this->time_sensor_ = sensor; }
-  void set_version_sensor(sensor::Sensor *sensor) { this->version_sensor_ = sensor; }
-  void set_flow_rate_sensor(sensor::Sensor *sensor) { this->flow_rate_sensor_ = sensor; }
+  void dump_child_config() override;
+  SUB_SENSORS((temperature1, "Temperature 1"), (temperature2, "Temperature 2"), (temperature3, "Temperature 3"),
+              (temperature4, "Temperature 4"), (temperature5, "Temperature 5"), (pump_speed1, "Pump Speed 1"),
+              (pump_speed2, "Pump Speed 2"), (operating_hours1, "Operating Hours 1"),
+              (operating_hours2, "Operating Hours 2"), (heat_quantity, "Heat Quantity"), (time, "System Time"),
+              (version, "FW Version"), (flow_rate, "Flow Rate"))
 
  protected:
-  sensor::Sensor *temperature1_sensor_{nullptr};
-  sensor::Sensor *temperature2_sensor_{nullptr};
-  sensor::Sensor *temperature3_sensor_{nullptr};
-  sensor::Sensor *temperature4_sensor_{nullptr};
-  sensor::Sensor *temperature5_sensor_{nullptr};
-  sensor::Sensor *pump_speed1_sensor_{nullptr};
-  sensor::Sensor *pump_speed2_sensor_{nullptr};
-  sensor::Sensor *operating_hours1_sensor_{nullptr};
-  sensor::Sensor *operating_hours2_sensor_{nullptr};
-  sensor::Sensor *heat_quantity_sensor_{nullptr};
-  sensor::Sensor *time_sensor_{nullptr};
-  sensor::Sensor *version_sensor_{nullptr};
-  sensor::Sensor *flow_rate_sensor_{nullptr};
-
   void handle_message(std::vector<uint8_t> &message) override;
 };
 
-class DeltaSolCSPlusSensor : public VBusListener, public Component {
+class DeltaSolCSPlusSensor : public VBusListener {
  public:
-  void dump_config() override;
-  void set_temperature1_sensor(sensor::Sensor *sensor) { this->temperature1_sensor_ = sensor; }
-  void set_temperature2_sensor(sensor::Sensor *sensor) { this->temperature2_sensor_ = sensor; }
-  void set_temperature3_sensor(sensor::Sensor *sensor) { this->temperature3_sensor_ = sensor; }
-  void set_temperature4_sensor(sensor::Sensor *sensor) { this->temperature4_sensor_ = sensor; }
-  void set_temperature5_sensor(sensor::Sensor *sensor) { this->temperature5_sensor_ = sensor; }
-  void set_pump_speed1_sensor(sensor::Sensor *sensor) { this->pump_speed1_sensor_ = sensor; }
-  void set_pump_speed2_sensor(sensor::Sensor *sensor) { this->pump_speed2_sensor_ = sensor; }
-  void set_operating_hours1_sensor(sensor::Sensor *sensor) { this->operating_hours1_sensor_ = sensor; }
-  void set_operating_hours2_sensor(sensor::Sensor *sensor) { this->operating_hours2_sensor_ = sensor; }
-  void set_heat_quantity_sensor(sensor::Sensor *sensor) { this->heat_quantity_sensor_ = sensor; }
-  void set_time_sensor(sensor::Sensor *sensor) { this->time_sensor_ = sensor; }
-  void set_version_sensor(sensor::Sensor *sensor) { this->version_sensor_ = sensor; }
-  void set_flow_rate_sensor(sensor::Sensor *sensor) { this->flow_rate_sensor_ = sensor; }
+  void dump_child_config() override;
+  SUB_SENSORS((temperature1, "Temperature 1"), (temperature2, "Temperature 2"), (temperature3, "Temperature 3"),
+              (temperature4, "Temperature 4"), (temperature5, "Temperature 5"), (pump_speed1, "Pump Speed 1"),
+              (pump_speed2, "Pump Speed 2"), (operating_hours1, "Operating Hours 1"),
+              (operating_hours2, "Operating Hours 2"), (heat_quantity, "Heat Quantity"), (time, "System Time"),
+              (version, "FW Version"), (flow_rate, "Flow Rate"))
 
  protected:
-  sensor::Sensor *temperature1_sensor_{nullptr};
-  sensor::Sensor *temperature2_sensor_{nullptr};
-  sensor::Sensor *temperature3_sensor_{nullptr};
-  sensor::Sensor *temperature4_sensor_{nullptr};
-  sensor::Sensor *temperature5_sensor_{nullptr};
-  sensor::Sensor *pump_speed1_sensor_{nullptr};
-  sensor::Sensor *pump_speed2_sensor_{nullptr};
-  sensor::Sensor *operating_hours1_sensor_{nullptr};
-  sensor::Sensor *operating_hours2_sensor_{nullptr};
-  sensor::Sensor *heat_quantity_sensor_{nullptr};
-  sensor::Sensor *time_sensor_{nullptr};
-  sensor::Sensor *version_sensor_{nullptr};
-  sensor::Sensor *flow_rate_sensor_{nullptr};
-
   void handle_message(std::vector<uint8_t> &message) override;
 };
 
-class DeltaSolBS2Sensor : public VBusListener, public Component {
+class DeltaSolBS2Sensor : public VBusListener {
  public:
-  void dump_config() override;
-
-  void set_temperature1_sensor(sensor::Sensor *sensor) { this->temperature1_sensor_ = sensor; }
-  void set_temperature2_sensor(sensor::Sensor *sensor) { this->temperature2_sensor_ = sensor; }
-  void set_temperature3_sensor(sensor::Sensor *sensor) { this->temperature3_sensor_ = sensor; }
-  void set_temperature4_sensor(sensor::Sensor *sensor) { this->temperature4_sensor_ = sensor; }
-  void set_pump_speed1_sensor(sensor::Sensor *sensor) { this->pump_speed1_sensor_ = sensor; }
-  void set_pump_speed2_sensor(sensor::Sensor *sensor) { this->pump_speed2_sensor_ = sensor; }
-  void set_operating_hours1_sensor(sensor::Sensor *sensor) { this->operating_hours1_sensor_ = sensor; }
-  void set_operating_hours2_sensor(sensor::Sensor *sensor) { this->operating_hours2_sensor_ = sensor; }
-  void set_heat_quantity_sensor(sensor::Sensor *sensor) { this->heat_quantity_sensor_ = sensor; }
-  void set_version_sensor(sensor::Sensor *sensor) { this->version_sensor_ = sensor; }
+  void dump_child_config() override;
+  SUB_SENSORS((temperature1, "Temperature 1"), (temperature2, "Temperature 2"), (temperature3, "Temperature 3"),
+              (temperature4, "Temperature 4"), (pump_speed1, "Pump Speed 1"), (pump_speed2, "Pump Speed 2"),
+              (operating_hours1, "Operating Hours 1"), (operating_hours2, "Operating Hours 2"),
+              (heat_quantity, "Heat Quantity"), (version, "FW Version"))
 
  protected:
-  sensor::Sensor *temperature1_sensor_{nullptr};
-  sensor::Sensor *temperature2_sensor_{nullptr};
-  sensor::Sensor *temperature3_sensor_{nullptr};
-  sensor::Sensor *temperature4_sensor_{nullptr};
-  sensor::Sensor *pump_speed1_sensor_{nullptr};
-  sensor::Sensor *pump_speed2_sensor_{nullptr};
-  sensor::Sensor *operating_hours1_sensor_{nullptr};
-  sensor::Sensor *operating_hours2_sensor_{nullptr};
-  sensor::Sensor *heat_quantity_sensor_{nullptr};
-  sensor::Sensor *version_sensor_{nullptr};
-
   void handle_message(std::vector<uint8_t> &message) override;
 };
 
 class VBusCustomSubSensor;
 
-class VBusCustomSensor : public VBusListener, public Component {
+class VBusCustomSensor : public VBusListener {
  public:
-  void dump_config() override;
+  void dump_child_config() override;
   void set_sensors(std::vector<VBusCustomSubSensor *> sensors) { this->sensors_ = std::move(sensors); };
 
  protected:
@@ -233,13 +102,14 @@ class VBusCustomSensor : public VBusListener, public Component {
   void handle_message(std::vector<uint8_t> &message) override;
 };
 
-class VBusCustomSubSensor : public sensor::Sensor, public Component {
+class VBusCustomSubSensor : public sensor::Sensor {
  public:
-  void set_message_parser(message_parser_t parser) { this->message_parser_ = std::move(parser); };
+  using message_parser_t = float (*)(std::vector<uint8_t>);
+  void set_message_parser(message_parser_t parser) { this->message_parser_ = parser; }
   void parse_message(std::vector<uint8_t> &message);
 
  protected:
-  message_parser_t message_parser_;
+  message_parser_t message_parser_{nullptr};
 };
 
 }  // namespace esphome::vbus

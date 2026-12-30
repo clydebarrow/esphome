@@ -4,13 +4,11 @@
 
 namespace esphome::pulse_meter {
 
-static const char *const TAG = "pulse_meter";
+ESPHOME_LOG_TAG(TAG, "pulse_meter");
 
 void PulseMeterSensor::set_total_pulses(uint32_t pulses) {
   this->total_pulses_ = pulses;
-  if (this->total_sensor_ != nullptr) {
-    this->total_sensor_->publish_state(this->total_pulses_);
-  }
+  PUBLISH_STATE(this->total_sensor_, this->total_pulses_);
 }
 
 void PulseMeterSensor::setup() {
@@ -31,9 +29,7 @@ void PulseMeterSensor::setup() {
     this->pin_->attach_interrupt(PulseMeterSensor::pulse_intr, this, gpio::INTERRUPT_ANY_EDGE);
   }
 
-  if (this->total_sensor_ != nullptr) {
-    this->total_sensor_->publish_state(this->total_pulses_);
-  }
+  PUBLISH_STATE(this->total_sensor_, this->total_pulses_);
 }
 
 void PulseMeterSensor::loop() {
@@ -137,6 +133,7 @@ void PulseMeterSensor::dump_config() {
   }
   ESP_LOGCONFIG(TAG, "  Assuming 0 pulses/min after not receiving a pulse for %" PRIu32 "s",
                 this->timeout_us_ / 1000000);
+  LOG_SUB_SENSORS(this);
 }
 
 void IRAM_ATTR PulseMeterSensor::edge_intr(PulseMeterSensor *sensor) {
@@ -150,7 +147,7 @@ void IRAM_ATTR PulseMeterSensor::edge_intr(PulseMeterSensor *sensor) {
     edge_state.last_sent_edge_us_ = now;
     state.last_detected_edge_us_ = now;
     state.last_rising_edge_us_ = now;
-    state.count_++;  // NOLINT(clang-diagnostic-deprecated-volatile)
+    state.count_ += 1;
   }
 
   // This ISR is bound to rising edges, so the pin is high
@@ -173,7 +170,7 @@ void IRAM_ATTR PulseMeterSensor::pulse_intr(PulseMeterSensor *sensor) {
   } else if (length && !pulse_state.latched_ && sensor->last_pin_val_) {  // Long enough high edge
     pulse_state.latched_ = true;
     state.last_detected_edge_us_ = pulse_state.last_intr_;
-    state.count_++;  // NOLINT(clang-diagnostic-deprecated-volatile)
+    state.count_ += 1;
   }
 
   // Due to order of operations this includes

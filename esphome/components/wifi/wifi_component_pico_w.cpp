@@ -1,7 +1,7 @@
 #include "wifi_component.h"
 
 #ifdef USE_WIFI
-#ifdef USE_RP2040
+#ifdef USE_RP2
 
 #include <cassert>
 
@@ -18,7 +18,18 @@
 
 namespace esphome::wifi {
 
-static const char *const TAG = "wifi_pico_w";
+ESPHOME_LOG_TAG(TAG, "wifi_pico_w");
+
+// How far the station's join is; cyw43_wifi_link_status() reports CYW43_LINK_JOIN from the start of a join.
+// NONE includes a join that is still running.
+// A roam leaves the old AP first: the radio drops a join that starts before it has reported that link as down.
+enum class StaJoin : uint8_t { STA_JOIN_NONE, STA_JOIN_LEAVING, STA_JOIN_LEFT, STA_JOIN_DONE };
+// About 1.4 s was seen when the old AP was gone
+static constexpr uint32_t LEAVE_TIMEOUT_MS = 5000;
+// Also written in the driver's context.
+static volatile StaJoin s_sta_join{};  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+// Whether the current network has no password
+static volatile bool s_sta_open = false;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 // Check if STA is fully connected (WiFi joined + has IP address).
 // Do NOT use WiFi.status() or WiFi.connected() for this — in AP-only mode they
@@ -27,7 +38,7 @@ static const char *const TAG = "wifi_pico_w";
 static bool wifi_sta_connected() {
   int link = cyw43_wifi_link_status(&cyw43_state, CYW43_ITF_STA);
   IPAddress local = WiFi.localIP();
-  if (link == CYW43_LINK_JOIN && local.isSet()) {
+  if (link == CYW43_LINK_JOIN && s_sta_join == StaJoin::STA_JOIN_DONE && local.isSet()) {
     // Verify the IP is a real STA IP, not the AP's IP leaking through
     IPAddress ap_ip = WiFi.softAPIP();
     if (local == ap_ip) {
@@ -59,6 +70,11 @@ bool WiFiComponent::wifi_mode_(optional<bool> sta, optional<bool> ap) {
     if (ap.value()) {
       cyw43_wifi_set_up(&cyw43_state, CYW43_ITF_AP, true, CYW43_COUNTRY_WORLDWIDE);
     } else {
+#ifdef USE_WIFI_AP
+      // Takes down the Arduino AP interface and its DHCP server; a later beginAP() is refused
+      // while they are still up
+      WiFi.disconnectAP();
+#endif
       cyw43_wifi_set_up(&cyw43_state, CYW43_ITF_AP, false, CYW43_COUNTRY_WORLDWIDE);
     }
     this->ap_started_ = ap.value();
@@ -82,11 +98,8 @@ bool WiFiComponent::wifi_apply_power_save_() {
   int ret = cyw43_wifi_pm(&cyw43_state, pm);
   bool success = ret == 0;
 #ifdef USE_WIFI_POWER_SAVE_LISTENERS
-  if (success) {
-    for (auto *listener : this->power_save_listeners_) {
-      listener->on_wifi_power_save(this->power_save_);
-    }
-  }
+  if (success)
+    this->power_save_callbacks_.call(this->power_save_);
 #endif
   return success;
 }
@@ -95,6 +108,13 @@ bool WiFiComponent::wifi_apply_power_save_() {
 bool WiFiComponent::wifi_apply_output_power_(float output_power) { return true; }
 
 bool WiFiComponent::wifi_sta_connect_(const WiFiAP &ap) {
+  const bool roaming = this->roaming_state_ == RoamingState::CONNECTING;
+  if (roaming && s_sta_join == StaJoin::STA_JOIN_DONE) {
+    // wifi_loop_() joins the new AP once this link is down
+    s_sta_join = StaJoin::STA_JOIN_LEAVING;
+    cyw43_wifi_leave(&cyw43_state, CYW43_ITF_STA);
+    return true;
+  }
 #ifdef USE_WIFI_MANUAL_IP
   if (!this->wifi_sta_ip_config_(ap.get_manual_ip()))
     return false;
@@ -103,16 +123,13 @@ bool WiFiComponent::wifi_sta_connect_(const WiFiAP &ap) {
     return false;
 #endif
 
-  // Use beginNoBlock to avoid WiFi.begin()'s additional 2x timeout wait loop on top of
-  // CYW43::begin()'s internal blocking join. CYW43::begin() blocks for up to 10 seconds
-  // (default timeout) to complete the join - this is required because the LwipIntfDev netif
-  // setup depends on begin() succeeding. beginNoBlock() skips the outer wait loop, saving
-  // up to 20 additional seconds of blocking per attempt.
-  auto ret = WiFi.beginNoBlock(ap.ssid_.c_str(), ap.password_.c_str());
-  if (ret == WL_IDLE_STATUS)
-    return false;
-
-  return true;
+  // Use beginNoBlock to avoid WiFi.begin()'s wait loop of up to 20 seconds. CYW43::begin() normally
+  // returns while the join is still running; s_sta_join tells when it is done.
+  s_sta_join = StaJoin::STA_JOIN_NONE;
+  // wifi_loop_() passes the configured network, so the roam target comes from its own member
+  const bssid_t &bssid = roaming ? this->roaming_target_bssid_ : ap.get_bssid();
+  auto ret = WiFi.beginNoBlock(ap.ssid_.c_str(), ap.password_.c_str(), bssid.data());
+  return ret != WL_IDLE_STATUS;
 }
 
 bool WiFiComponent::wifi_sta_pre_setup_() { return this->wifi_mode_(true, {}); }
@@ -133,7 +150,8 @@ bool WiFiComponent::wifi_sta_ip_config_(const optional<ManualIP> &manual_ip) {
 }
 
 bool WiFiComponent::wifi_apply_hostname_() {
-  WiFi.setHostname(App.get_name().c_str());
+  // Set in wifi_pre_setup_(): setHostname() renews DHCP on running interfaces, which breaks a DHCP client that is
+  // still waiting for its first address
   return true;
 }
 const char *get_auth_mode_str(uint8_t mode) {
@@ -146,6 +164,8 @@ const char *get_disconnect_reason_str(uint8_t reason) {
 }
 
 WiFiSTAConnectStatus WiFiComponent::wifi_sta_connect_status_() const {
+  if (s_sta_join == StaJoin::STA_JOIN_LEAVING || s_sta_join == StaJoin::STA_JOIN_LEFT)
+    return WiFiSTAConnectStatus::CONNECTING;
   // Use cyw43_wifi_link_status instead of cyw43_tcpip_link_status because the Arduino
   // framework's __wrap_cyw43_cb_tcpip_init is a no-op — the SDK's internal netif
   // (cyw43_state.netif[]) is never initialized. cyw43_tcpip_link_status checks that netif's
@@ -164,16 +184,17 @@ WiFiSTAConnectStatus WiFiComponent::wifi_sta_connect_status_() const {
       return WiFiSTAConnectStatus::ERROR_CONNECT_FAILED;
     case CYW43_LINK_NONET:
       return WiFiSTAConnectStatus::ERROR_NETWORK_NOT_FOUND;
+    default:
+      return WiFiSTAConnectStatus::IDLE;
   }
-  return WiFiSTAConnectStatus::IDLE;
 }
 
 int WiFiComponent::s_wifi_scan_result(void *env, const cyw43_ev_scan_result_t *result) {
-  global_wifi_component->wifi_scan_result(env, result);
+  global_wifi_component->wifi_scan_result_(env, result);
   return 0;
 }
 
-void WiFiComponent::wifi_scan_result(void *env, const cyw43_ev_scan_result_t *result) {
+void WiFiComponent::wifi_scan_result_(void *env, const cyw43_ev_scan_result_t *result) {
   s_scan_result_count++;
 
   // CYW43 scan results have ssid as a 32-byte buffer that is NOT null-terminated.
@@ -193,12 +214,16 @@ void WiFiComponent::wifi_scan_result(void *env, const cyw43_ev_scan_result_t *re
   std::copy(result->bssid, result->bssid + 6, bssid.begin());
   WiFiScanResult res(bssid, ssid_buf, len, result->channel, result->rssi, result->auth_mode != CYW43_AUTH_OPEN,
                      len == 0);
+  // Compiles to nothing here; kept so every scan_result_ mutation holds the lock
+  ScanResultsLock lock(this);
   if (std::find(this->scan_result_.begin(), this->scan_result_.end(), res) == this->scan_result_.end()) {
     this->scan_result_.push_back(res);
   }
 }
 
 bool WiFiComponent::wifi_scan_start_(bool passive) {
+  // Compiles to nothing here; kept so every scan_result_ mutation holds the lock
+  ScanResultsLock lock(this);
   this->scan_result_.clear();
   this->scan_done_ = false;
   s_scan_result_count = 0;
@@ -237,12 +262,16 @@ bool WiFiComponent::wifi_start_ap_(const WiFiAP &ap) {
   // Pass nullptr for empty password — CYW43 uses the password pointer (not length)
   // to choose between OPEN and WPA2 auth mode.
   const char *ap_password = ap.password_.empty() ? nullptr : ap.password_.c_str();
-  WiFi.beginAP(ap.ssid_.c_str(), ap_password, ap.has_channel() ? ap.get_channel() : 1);
+  if (WiFi.beginAP(ap.ssid_.c_str(), ap_password, ap.has_channel() ? ap.get_channel() : 1) != WL_CONNECTED) {
+    ESP_LOGW(TAG, "beginAP failed");
+    return false;
+  }
 
   return true;
 }
 
 network::IPAddress WiFiComponent::wifi_soft_ap_ip() { return {(const ip_addr_t *) WiFi.softAPIP()}; }
+
 #endif  // USE_WIFI_AP
 
 bool WiFiComponent::wifi_disconnect_() {
@@ -252,19 +281,16 @@ bool WiFiComponent::wifi_disconnect_() {
   // beginAP() enters AP-only mode (IP 192.168.42.1) instead of AP_STA mode
   // (IP 192.168.4.1). In AP-only mode, _beginInternal() redirects all subsequent
   // STA connect attempts to beginAP(), creating an infinite loop.
+  s_sta_join = StaJoin::STA_JOIN_NONE;
   cyw43_wifi_leave(&cyw43_state, CYW43_ITF_STA);
   return true;
 }
 
 bssid_t WiFiComponent::wifi_bssid() {
   bssid_t bssid{};
-  uint8_t raw_bssid[6];
-  WiFi.BSSID(raw_bssid);
-  for (size_t i = 0; i < bssid.size(); i++)
-    bssid[i] = raw_bssid[i];
+  WiFi.BSSID(bssid.data());  // leaves it at zero when not associated
   return bssid;
 }
-std::string WiFiComponent::wifi_ssid() { return WiFi.SSID().c_str(); }
 const char *WiFiComponent::wifi_ssid_to(std::span<char, SSID_BUFFER_SIZE> buffer) {
   // TODO: Find direct CYW43 API to avoid Arduino String allocation
   String ssid = WiFi.SSID();
@@ -282,7 +308,7 @@ network::IPAddresses WiFiComponent::wifi_sta_ip_addresses() {
   // Filter out AP interface addresses — addrList includes all lwIP netifs.
   // The AP netif IP lingers even after the AP radio is disabled.
   IPAddress ap_ip = WiFi.softAPIP();
-  for (auto addr : addrList) {
+  for (const auto &addr : addrList) {
     IPAddress ip(addr.ipFromNetifNum());
     if (ip == ap_ip) {
       continue;
@@ -305,7 +331,9 @@ network::IPAddress WiFiComponent::wifi_dns_ip_(int num) {
 // return correct values in automations.
 bool WiFiComponent::wifi_loop_() {
   // Handle scan completion
-  if (this->state_ == WIFI_COMPONENT_STATE_STA_SCANNING && !cyw43_wifi_scan_active(&cyw43_state)) {
+  // An OTA hold keeps a finished scan in STA_SCANNING; report it once
+  if ((this->state_ == WIFI_COMPONENT_STATE_STA_SCANNING || this->is_roaming_scan_active()) && !this->scan_done_ &&
+      !cyw43_wifi_scan_active(&cyw43_state)) {
     this->scan_done_ = true;
     bool needs_full = this->needs_full_scan_results_();
     ESP_LOGV(TAG, "Scan complete: %zu found, %zu stored%s", s_scan_result_count, this->scan_result_.size(),
@@ -313,6 +341,19 @@ bool WiFiComponent::wifi_loop_() {
 #ifdef USE_WIFI_SCAN_RESULTS_LISTENERS
     this->notify_scan_results_listeners_();
 #endif
+  }
+
+  if (s_sta_join == StaJoin::STA_JOIN_LEFT ||
+      (s_sta_join == StaJoin::STA_JOIN_LEAVING &&
+       App.get_loop_component_start_time() - this->action_started_ > LEAVE_TIMEOUT_MS)) {
+    if (s_sta_join == StaJoin::STA_JOIN_LEAVING) {
+      ESP_LOGD(TAG, "Link still up after leaving, joining anyway");
+    }
+    s_sta_join = StaJoin::STA_JOIN_NONE;
+    this->action_started_ = App.get_loop_component_start_time();  // the join gets its whole timeout
+    const WiFiAP *selected = this->get_selected_sta_();
+    // check_connecting_finished() reports a refused join
+    this->error_from_callback_ = selected == nullptr || !this->wifi_sta_connect_(*selected);
   }
 
   // Poll for connection state changes
@@ -332,7 +373,7 @@ bool WiFiComponent::wifi_loop_() {
 #endif
     // For static IP configurations, notify IP listeners immediately as the IP is already configured
 #if defined(USE_WIFI_IP_STATE_LISTENERS) && defined(USE_WIFI_MANUAL_IP)
-    if (const WiFiAP *config = this->get_selected_sta_(); config && config->get_manual_ip().has_value()) {
+    if (const WiFiAP *config = this->get_selected_sta_(); config && config->has_manual_ip()) {
       s_sta_had_ip = true;
       this->notify_ip_state_listeners_();
     }
@@ -351,12 +392,11 @@ bool WiFiComponent::wifi_loop_() {
 
   // Detect IP address changes (only when connected)
   if (is_connected) {
-    bool has_ip = false;
-    // Check for any IP address (IPv4 or IPv6)
-    for (auto addr : addrList) {
-      has_ip = true;
-      break;
-    }
+    // Check for any IP address (IPv4 or IPv6). The iterator comparison
+    // operators take non-const references, so the temporaries need names.
+    auto addr_it = addrList.begin();
+    auto addr_end = addrList.end();
+    bool has_ip = addr_it != addr_end;
 
     if (has_ip && !s_sta_had_ip) {
       // Just got IP address
@@ -370,8 +410,90 @@ bool WiFiComponent::wifi_loop_() {
   return true;
 }
 
-void WiFiComponent::wifi_pre_setup_() {}
+void WiFiComponent::wifi_pre_setup_() {
+  // Before any interface starts, see wifi_apply_hostname_()
+  WiFi.setHostname(App.get_name().c_str());
+}
 
 }  // namespace esphome::wifi
+
+using esphome::wifi::s_sta_join;
+using esphome::wifi::s_sta_open;
+using esphome::wifi::StaJoin;
+
+// cyw43_state.wifi_join_state while joining and joined; the join steps seen so far are added as higher bits
+static constexpr uint32_t JOIN_STATE_ACTIVE = 0x0001;
+static constexpr uint32_t JOIN_STATE_KEYED = 0x0800;
+
+// The driver hands every firmware event to cyw43_cb_process_async_event. Runs in the driver's context.
+// NOLINTBEGIN(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp,readability-identifier-naming)
+// Names are mandated by the --wrap linker mechanism.
+extern "C" void __real_cyw43_cb_process_async_event(void *cb_data, const cyw43_async_event_t *ev);
+extern "C" void __wrap_cyw43_cb_process_async_event(void *cb_data, const cyw43_async_event_t *ev) {
+#ifdef USE_WIFI_AP
+  // Firmware event id the driver header leaves out
+  static constexpr uint32_t AP_STATION_ASSOC_IND = 8;
+  // The driver ignores the AP station events, so they are counted here before it sees them. Verified with
+  // arduino-pico 6.1.1 on a Pico 2W: a join gives AUTH_IND then ASSOC_IND, a leave gives DISASSOC_IND.
+  if (ev->interface == CYW43_ITF_AP) {
+    switch (ev->event_type) {
+      case AP_STATION_ASSOC_IND:
+        // A refused association carries its status here and has no leave event to balance it. A
+        // reassociation comes from a station that is already counted, whether or not its leave was seen.
+        if (ev->status == CYW43_STATUS_SUCCESS)
+          esphome::wifi::global_wifi_component->ap_clients_++;
+        break;
+      case CYW43_EV_DISASSOC_IND:
+      case CYW43_EV_DEAUTH_IND:
+        if (esphome::wifi::global_wifi_component->ap_clients_ > 0)
+          esphome::wifi::global_wifi_component->ap_clients_--;
+        break;
+    }
+  }
+#endif
+  // Open networks have no key exchange. The step is marked as done here and not at the start of the join, because
+  // CYW43::begin() returns early only while no step is done.
+  if (s_sta_open && ev->interface == CYW43_ITF_STA && ev->event_type == CYW43_EV_AUTH &&
+      ev->status == CYW43_STATUS_SUCCESS) {
+    cyw43_state.wifi_join_state |= JOIN_STATE_KEYED;
+  }
+  const uint32_t before = cyw43_state.wifi_join_state;
+  __real_cyw43_cb_process_async_event(cb_data, ev);
+  if (s_sta_join == StaJoin::STA_JOIN_LEAVING || s_sta_join == StaJoin::STA_JOIN_LEFT) {
+    // Link down is the last event of the old link
+    if (ev->event_type == CYW43_EV_LINK && ev->interface == CYW43_ITF_STA && (ev->flags & 1) == 0)
+      s_sta_join = StaJoin::STA_JOIN_LEFT;
+    return;
+  }
+  if (cyw43_state.pend_rejoin_wpa)
+    s_sta_open = false;  // the AP asked for encryption
+  const uint32_t state = cyw43_state.wifi_join_state;
+  if (cyw43_state.pend_rejoin ||
+      (state != before && cyw43_wifi_link_status(&cyw43_state, CYW43_ITF_STA) != CYW43_LINK_JOIN)) {
+    // Failed, or the driver is about to join again on its own
+    s_sta_join = StaJoin::STA_JOIN_NONE;
+  } else if (before != JOIN_STATE_ACTIVE && state == JOIN_STATE_ACTIVE) {
+    // The event that completes the last step clears the steps again
+    s_sta_join = StaJoin::STA_JOIN_DONE;
+  }
+}
+
+extern "C" int __real_cyw43_ll_wifi_join(cyw43_ll_t *self, size_t ssid_len, const uint8_t *ssid, size_t key_len,
+                                         const uint8_t *key, uint32_t auth_type, const uint8_t *bssid,
+                                         uint32_t channel);
+// The framework joins with a WPA2 key even when the password is empty. Passing it a null password instead makes
+// CYW43::begin() wait for the join without a time limit.
+extern "C" int __wrap_cyw43_ll_wifi_join(cyw43_ll_t *self, size_t ssid_len, const uint8_t *ssid, size_t key_len,
+                                         const uint8_t *key, uint32_t auth_type, const uint8_t *bssid,
+                                         uint32_t channel) {
+  if (key_len == 0)
+    auth_type = CYW43_AUTH_OPEN;
+  const int ret = __real_cyw43_ll_wifi_join(self, ssid_len, ssid, key_len, key, auth_type, bssid, channel);
+  // Not before the call: it also handles events, which can still finish the previous join
+  s_sta_open = key_len == 0;
+  s_sta_join = StaJoin::STA_JOIN_NONE;
+  return ret;
+}
+// NOLINTEND(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp,readability-identifier-naming)
 #endif
 #endif

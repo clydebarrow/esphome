@@ -45,10 +45,10 @@ enum class AudioDecoderState : uint8_t {
 
 // Only used within the AudioDecoder class; conveys the state of the particular file type decoder
 enum class FileDecoderState : uint8_t {
-  MORE_TO_PROCESS,     // Successsfully read a file chunk and more data is available to decode
+  MORE_TO_PROCESS,     // Successfully read a file chunk and more data is available to decode
   IDLE,                // Not enough data to decode, waiting for more to be transferred
   POTENTIALLY_FAILED,  // Decoder encountered a potentially recoverable error if more file data is available
-  FAILED,              // Decoder encoutnered an uncrecoverable error
+  FAILED,              // Decoder encountered an uncrecoverable error
   END_OF_FILE,         // The specific file decoder knows its the end of the file
 };
 
@@ -61,26 +61,27 @@ class AudioDecoder {
    */
  public:
   /// @brief Allocates the output transfer buffer and stores the input buffer size for later use by add_source()
-  /// @param input_buffer_size Size of the input transfer buffer in bytes.
+  /// @param input_buffer_size Soft cap on the bytes a ring buffer source exposes per fill, in bytes.
   /// @param output_buffer_size Size of the output transfer buffer in bytes.
   AudioDecoder(size_t input_buffer_size, size_t output_buffer_size);
 
   ~AudioDecoder() = default;
 
-  /// @brief Adds a source ring buffer for raw file data. Takes ownership of the ring buffer in a shared_ptr.
-  /// @param input_ring_buffer weak_ptr of a shared_ptr of the sink ring buffer to transfer ownership
-  /// @return ESP_OK if successsful, ESP_ERR_NO_MEM if the transfer buffer wasn't allocated
+  /// @brief Adds a source ring buffer for raw file data. Shares ownership of the ring buffer via a shared_ptr.
+  /// The decoder reads directly from the ring buffer's internal storage with a zero-copy RingBufferAudioSource.
+  /// @param input_ring_buffer weak_ptr of the source ring buffer to read from
+  /// @return ESP_OK if successful, ESP_ERR_INVALID_ARG if the ring buffer is expired or the buffer size is zero
   esp_err_t add_source(std::weak_ptr<ring_buffer::RingBuffer> &input_ring_buffer);
 
   /// @brief Adds a sink ring buffer for decoded audio. Takes ownership of the ring buffer in a shared_ptr.
   /// @param output_ring_buffer weak_ptr of a shared_ptr of the sink ring buffer to transfer ownership
-  /// @return ESP_OK if successsful, ESP_ERR_NO_MEM if the transfer buffer wasn't allocated
+  /// @return ESP_OK if successful, ESP_ERR_NO_MEM if the transfer buffer wasn't allocated
   esp_err_t add_sink(std::weak_ptr<ring_buffer::RingBuffer> &output_ring_buffer);
 
 #ifdef USE_SPEAKER
   /// @brief Adds a sink speaker for decoded audio.
   /// @param speaker pointer to speaker component
-  /// @return ESP_OK if successsful, ESP_ERR_NO_MEM if the transfer buffer wasn't allocated
+  /// @return ESP_OK if successful, ESP_ERR_NO_MEM if the transfer buffer wasn't allocated
   esp_err_t add_sink(speaker::Speaker *speaker);
 #endif
 
@@ -103,7 +104,7 @@ class AudioDecoder {
 
   /// @brief Decodes audio from the ring buffer source and writes to the sink.
   /// @param stop_gracefully If true, it indicates the file source is finished. The decoder will decode all the
-  /// reamining data and then finish.
+  /// remaining data and then finish.
   /// @return AudioDecoderState
   AudioDecoderState decode(bool stop_gracefully);
 
@@ -137,6 +138,10 @@ class AudioDecoder {
   std::unique_ptr<micro_wav::WAVDecoder> wav_decoder_;
 #endif
 
+  /// @brief Whether the codec holds the rest of a frame that didn't fit in the output buffer. It comes out on the
+  /// next calls, which read no input, so the decoder doesn't wait for input while it is pending.
+  bool has_pending_output_() const;
+
   std::unique_ptr<AudioReadableBuffer> input_buffer_;
   std::unique_ptr<AudioSinkTransferBuffer> output_transfer_buffer_;
 
@@ -147,6 +152,7 @@ class AudioDecoder {
   size_t free_buffer_required_{0};
 
   uint32_t potentially_failed_count_{0};
+  RateLimiter<10000> resync_warning_;  // Corrupt data can take an error every few bytes; warn at most every 10 s
   uint32_t accumulated_frames_written_{0};
   uint32_t playback_ms_{0};
 

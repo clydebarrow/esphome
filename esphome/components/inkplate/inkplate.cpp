@@ -9,7 +9,7 @@
 
 namespace esphome::inkplate {
 
-static const char *const TAG = "inkplate";
+ESPHOME_LOG_TAG(TAG, "inkplate");
 
 void Inkplate::setup() {
   for (uint32_t i = 0; i < 256; i++) {
@@ -22,8 +22,7 @@ void Inkplate::setup() {
   this->vcom_pin_->setup();
   this->powerup_pin_->setup();
   this->wakeup_pin_->setup();
-  this->gpio0_enable_pin_->setup();
-  this->gpio0_enable_pin_->digital_write(true);
+  setup_output_pin(this->gpio0_enable_pin_, true);
 
   this->cl_pin_->setup();
   this->le_pin_->setup();
@@ -319,7 +318,7 @@ void Inkplate::fill(Color color) {
     memset(this->partial_buffer_, fill, this->get_buffer_length_());
   }
 
-  ESP_LOGV(TAG, "Fill finished (%ums)", millis() - start_time);
+  ESP_LOGV(TAG, "Fill finished (%" PRIu32 "ms)", millis() - start_time);
 }
 
 void Inkplate::display() {

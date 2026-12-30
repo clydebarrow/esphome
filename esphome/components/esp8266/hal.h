@@ -4,6 +4,7 @@
 
 #include <c_types.h>
 #include <core_esp8266_features.h>
+#include <coredecls.h>
 #include <cstdint>
 #include <pgmspace.h>
 
@@ -21,11 +22,24 @@ extern "C" unsigned long micros(void);
 extern "C" unsigned long millis(void);
 // NOLINTEND(google-runtime-int,readability-identifier-naming,readability-redundant-declaration)
 
-// Forward decl from <user_interface.h> for arch_feed_wdt() inline below.
-// NOLINTNEXTLINE(readability-redundant-declaration)
+// Forward decls from <user_interface.h> for arch_feed_wdt() and SoftWdtPause below.
+// NOLINTBEGIN(readability-redundant-declaration)
 extern "C" void system_soft_wdt_feed(void);
+extern "C" void system_soft_wdt_stop(void);
+extern "C" void system_soft_wdt_restart(void);
+// NOLINTEND(readability-redundant-declaration)
 
-namespace esphome::esp8266 {}
+namespace esphome::esp8266 {
+
+/// Stops the SDK soft watchdog for a blocking flash erase, which cannot feed it while its timer interrupt still
+/// runs; the hardware watchdog still catches a real hang. Not nestable: the destructor always restarts it.
+class SoftWdtPause {
+ public:
+  SoftWdtPause() { system_soft_wdt_stop(); }
+  ~SoftWdtPause() { system_soft_wdt_restart(); }
+};
+
+}  // namespace esphome::esp8266
 
 namespace esphome {
 
@@ -39,6 +53,9 @@ void delay_microseconds_safe(uint32_t us);
 /// ESP8266 wake path is context-agnostic (wake_loop_impl uses esp_schedule
 /// which is ISR-safe) so this helper is unused on this platform.
 __attribute__((always_inline)) inline bool in_isr_context() { return false; }
+
+/// SDK SYS callbacks and interrupt handlers cannot yield, so they are not the loop context.
+__attribute__((always_inline)) inline bool is_main_loop_thread() { return can_yield(); }
 
 __attribute__((always_inline)) inline void yield() { ::yield(); }
 __attribute__((always_inline)) inline uint32_t micros() { return static_cast<uint32_t>(::micros()); }
@@ -57,6 +74,12 @@ __attribute__((always_inline)) inline const char *progmem_read_ptr(const char *c
 }
 __attribute__((always_inline)) inline uint16_t progmem_read_uint16(const uint16_t *addr) {
   return pgm_read_word(addr);  // NOLINT
+}
+// Bulk PROGMEM copy: routes to the SDK's aligned-flash `memcpy_P` so callers
+// don't have to drop to a byte-by-byte `progmem_read_byte` loop, which on
+// ESP8266 is ~4x as many flash accesses as the bulk path.
+__attribute__((always_inline)) inline void progmem_memcpy(void *dst, const void *src, size_t len) {
+  memcpy_P(dst, src, len);  // NOLINT
 }
 
 // NOLINTNEXTLINE(readability-identifier-naming)
