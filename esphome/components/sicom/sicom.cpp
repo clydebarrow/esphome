@@ -5,7 +5,7 @@
 
 namespace esphome::sicom {
 
-static const char *const TAG = "sicom";
+ESPHOME_LOG_TAG(TAG, "sicom");
 static constexpr uint32_t BAUD_RATE = 115200;
 static constexpr uint16_t SYMBOL_LENGTH = 16;
 static constexpr size_t MAX_DEVICES = 32;
@@ -108,8 +108,6 @@ void SicomComponent::setup() {
   channel.flags.with_dma = 0;
   channel.mem_block_symbols = 96;
   channel.trans_queue_depth = 1;
-  channel.flags.io_loop_back = 0;
-  channel.flags.io_od_mode = 0;
   channel.flags.invert_out = 0;
   channel.intr_priority = 0;
   if (rmt_new_tx_channel(&channel, &this->channel_) != ESP_OK) {
@@ -295,8 +293,9 @@ void SicomComponent::loop() {
   // for a device to respond and be enrolled before anything else transmits.
   if (this->next_device_ == this->devices_.size()) {
     if (this->next_allcall_time_ < millis()) {
-      if (this->debug_)
+      if (this->debug_) {
         ESP_LOGD(TAG, "Sending All Call, available data: %d", this->available());
+      }
       this->send_message_(BROADCAST_ADDRESS, ALL_CALL_MSG);
       this->next_allcall_time_ = millis() + ALLCALL_INTERVAL;
     }

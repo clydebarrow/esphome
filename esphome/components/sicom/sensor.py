@@ -1,7 +1,6 @@
 import esphome.codegen as cg
 from esphome.components import sensor
-from esphome.components.ags10.sensor import CONF_RESISTANCE
-from esphome.components.daly_bms.sensor import ICON_CURRENT_DC
+from esphome.components.const import CONF_RESISTANCE, ICON_CURRENT_DC
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_CURRENT,

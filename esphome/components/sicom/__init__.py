@@ -1,6 +1,7 @@
 import esphome.codegen as cg
 from esphome.components.ags10.sensor import CONF_RESISTANCE
 from esphome.components.binary_sensor import binary_sensor_schema, new_binary_sensor
+from esphome.components.esp32 import include_builtin_idf_component
 from esphome.components.sun_gtil2.text_sensor import CONF_SERIAL_NUMBER
 from esphome.components.uart import IDFUARTComponent, UARTDevice, register_uart_device
 import esphome.config_validation as cv
@@ -26,6 +27,7 @@ from esphome.pins import gpio_output_pin_schema, internal_gpio_output_pin_number
 
 DEPENDENCIES = ["uart"]
 AUTO_LOAD = ["bytebuffer", "sensor", "binary_sensor"]
+DOMAIN = "sicom"
 sicom_ns = cg.esphome_ns.namespace("sicom")
 SicomComponent = sicom_ns.class_("SicomComponent", cg.Component, UARTDevice)
 
@@ -236,6 +238,7 @@ CONFIG_SCHEMA = cv.All(
 
 
 async def to_code(config):
+    include_builtin_idf_component("esp_driver_rmt")
     var = cg.new_Pvariable(config[CONF_ID])
     await register_component(var, config)
     await register_uart_device(var, config)
