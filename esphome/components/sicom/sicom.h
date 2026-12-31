@@ -42,7 +42,7 @@ class SicomSensor {
 };
 
 template<DataType DATA_TYPE, size_t OFFSET, float SCALE> class SicomSensorImpl : public SicomSensor {
-  static constexpr float LENGTH = DATA_TYPE / 4;
+  static constexpr size_t LENGTH = DATA_TYPE / 4;
 
  public:
   SicomSensorImpl(sensor::Sensor *sensor) : SicomSensor(sensor) {}
@@ -69,10 +69,10 @@ template<DataType DATA_TYPE, size_t OFFSET, float SCALE> class SicomSensorImpl :
       // T(K) = 1 / (1/T0 + (1/B) * ln(R/R0)); T(C) = T(K) - 273.15.
       float resistance = buffer.get_uint16(OFFSET) * SCALE;
       if (resistance > 0.0f) {
-        constexpr float T0 = 298.15f;
-        constexpr float R0 = 10000.0f;
-        constexpr float BETA = 3950.0f;
-        value = 1.0f / (1.0f / T0 + logf(resistance / R0) / BETA) - 273.15f;
+        constexpr float t0 = 298.15f;
+        constexpr float r0 = 10000.0f;
+        constexpr float beta = 3950.0f;
+        value = 1.0f / (1.0f / t0 + logf(resistance / r0) / beta) - 273.15f;
       }
     }
 
@@ -115,11 +115,7 @@ class SicomComponent : public uart::UARTDevice, public Component {
  public:
   // void setup() override;
   void setup() override;
-  bool try_read_(uint8_t *data);
   void loop() override;
-  void send_enrol_message_(const SicomDevice *device) const;
-  bool enrol_device_(const std::vector<uint8_t> &data);
-  bool process_message_(const std::vector<uint8_t> &buffer);
   void dump_config() override;
 
   void add_device(SicomDevice *device) {
@@ -131,6 +127,10 @@ class SicomComponent : public uart::UARTDevice, public Component {
   void set_tx_enable_pin(GPIOPin *tx_enable_pin) { this->tx_enable_pin_ = tx_enable_pin; }
 
  protected:
+  bool try_read_(uint8_t *data);
+  void send_enrol_message_(const SicomDevice *device) const;
+  bool enrol_device_(const std::vector<uint8_t> &data);
+  bool process_message_(const std::vector<uint8_t> &buffer);
   std::vector<uint8_t> read_message_();
   void send_message_(uint8_t address, std::vector<uint8_t> data) const;
   void send_message_(uint8_t address, uint8_t cmd) const;

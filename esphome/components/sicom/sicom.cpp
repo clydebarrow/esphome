@@ -1,6 +1,8 @@
+#include "sicom.h"
+#ifdef USE_ESP32
+
 #include "esphome/core/log.h"
 #include "esphome/core/helpers.h"
-#include "sicom.h"
 #include <cmath>
 
 namespace esphome::sicom {
@@ -203,7 +205,7 @@ bool SicomComponent::enrol_device_(const std::vector<uint8_t> &data) {
   auto id = buffer.get_uint8(2);
   ESP_LOGD(TAG, "Device Hello: id=%02X (%s), serial=%08" PRIX32, id, get_device_type(id), serial);
   for (auto i = 0; i != this->devices_.size(); i++) {
-    auto device = this->devices_[i];
+    auto *device = this->devices_[i];
     auto device_serial = device->get_serial_number();
     if (device->get_id() == id && (device_serial == 0 || device_serial == serial)) {
       ESP_LOGD(TAG, "Device found: address=%u, id=%02X (%s), serial=%08" PRIX32, i + 1, id, get_device_type(id),
@@ -234,7 +236,7 @@ bool SicomComponent::confirm_enrolment_(const std::vector<uint8_t> &data) const 
     ESP_LOGD(TAG, "Device Enrolled: address=%u, type=%s, serial=%08" PRIX32, index, get_device_type(id), serial);
     if (index >= this->devices_.size())
       return false;
-    auto device = this->devices_[index];
+    auto *device = this->devices_[index];
     if (device->get_id() == id && device->get_serial_number() == serial) {
       device->set_state(DEVICE_ENROLLED);
       this->send_poll_(device);
@@ -390,3 +392,5 @@ void SicomComponent::dump_config() {
 }
 
 }  // namespace esphome::sicom
+
+#endif
